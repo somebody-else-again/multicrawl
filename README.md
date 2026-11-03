@@ -39,6 +39,15 @@ git clone https://github.com/<你的用户名>/multicrawl.git
 cd multicrawl
 ```
 
+> 没有git:
+> 进入仓库首页，右侧点击 “Releases”
+> 在 Releases 列表中选择你要下载的版本
+> 点击下载 ".whl" 文件
+> 然后运行
+> ```bash
+> pip install "multicrawl.whl" #你下载的.whl文件地址
+> ```
+
 ### 2. 安装依赖（按需）
 
 | 平台 | 依赖 | 说明 |
