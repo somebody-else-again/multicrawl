@@ -1,0 +1,154 @@
+# -*- coding: utf-8 -*-
+"""路径、UA、登录凭证模型与用户目录存储（通用多平台采集）。
+
+登录凭证（cookie / token / 登录态）一律由使用者通过「浏览器扫码登录」获得，
+并持久化到用户目录 ``~/.multicrawl/``（可随时删除）。插件不内置、不写死
+任何本机敏感文件路径或搜索关键词。
+
+| 平台       | 登录方式       | 保存内容                      |
+|------------|----------------|-------------------------------|
+| bilibili   | 无（公开接口） | —                             |
+| zhihu      | 扫码           | zhihu_cookie                  |
+| weibo      | 扫码           | weibo_cookie                  |
+| douyin     | 扫码           | douyin_cookie + douyin_ms_token |
+| xiaohongshu| 扫码           | xhs_cookie                    |
+| kuaishou   | 扫码           | kuaishou_profile_dir          |
+"""
+import json
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field, asdict
+
+# 项目根
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(ROOT, "data")
+
+# 用户数据目录：登录态 + 凭证（使用者自己扫码产生，可删除）
+USER_DATA_DIR = os.path.join(os.path.expanduser("~"), ".multicrawl")
+CREDENTIALS_FILE = os.path.join(USER_DATA_DIR, "credentials.json")
+BROWSER_PROFILE = os.path.join(USER_DATA_DIR, "browser_profile")   # 抖音/快手持久化登录态
+
+# 小红书签名库 Spider_XHS：从 GitHub 获取（git clone），不写死本地路径。
+# 查找顺序：环境变量 SPIDER_XHS_DIR → 项目同级 Spider_XHS 目录（git clone 默认落点）。
+SPIDER_XHS_REPO = "https://github.com/cv-cat/Spider_XHS.git"
+SPIDER_XHS_DIR = os.environ.get("SPIDER_XHS_DIR") or os.path.abspath(
+    os.path.join(ROOT, "..", "Spider_XHS"))
+
+# MediaCrawler 候选项：从 GitHub 获取（git clone），不写死本地路径。
+# 查找顺序：环境变量 MEDIACRAWLER_DIR → 项目同级 MediaCrawler 目录（git clone 默认落点）。
+MEDIACRAWLER_REPO = "https://github.com/NanmiCoder/MediaCrawler.git"
+MEDIACRAWLER_DIR = os.environ.get("MEDIACRAWLER_DIR") or os.path.abspath(
+    os.path.join(ROOT, "..", "MediaCrawler"))
+
+# 浏览器 channel（推荐 msedge；可用环境变量 MULTICRAWL_BROWSER_CHANNEL 覆盖）
+BROWSER_CHANNEL = os.environ.get("MULTICRAWL_BROWSER_CHANNEL") or "msedge"
+
+# node 可执行目录（小红书签名 JS 用 node 跑）：环境变量优先，其次探测 dsh runtime（推荐编码地点，通配符）
+NODE_BIN = os.environ.get("MULTICRAWL_NODE_BIN") or ""
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+
+
+@dataclass
+class Credentials:
+    """登录凭证集合。所有字段可选，缺失时对应平台会抛明确错误并提示扫码登录。"""
+    zhihu_cookie: str = ""
+    weibo_cookie: str = ""
+    xhs_cookie: str = ""
+    douyin_cookie: str = ""
+    douyin_ms_token: str = ""
+    # 快手二选一：Playwright 持久化登录态目录，或直接给 Cookie 串
+    kuaishou_profile_dir: str = ""
+    kuaishou_cookie: str = ""
+    extra: dict = field(default_factory=dict)  # 预留扩展，当前未使用
+
+    def to_dict(self):
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d):
+        from dataclasses import fields
+        d = d or {}
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in known})
+
+    @classmethod
+    def from_env(cls, env=None):
+        """从环境变量读取（仍是使用者自己提供凭证）。"""
+        env = os.environ if env is None else env
+        return cls(
+            zhihu_cookie=env.get("MULTICRAWL_ZHIHU_COOKIE", ""),
+            weibo_cookie=env.get("MULTICRAWL_WEIBO_COOKIE", ""),
+            xhs_cookie=env.get("MULTICRAWL_XHS_COOKIE", ""),
+            douyin_cookie=env.get("MULTICRAWL_DOUYIN_COOKIE", ""),
+            douyin_ms_token=env.get("MULTICRAWL_DOUYIN_MSTOKEN", ""),
+            kuaishou_profile_dir=env.get("MULTICRAWL_KUAISHOU_PROFILE", ""),
+            kuaishou_cookie=env.get("MULTICRAWL_KUAISHOU_COOKIE", ""),
+        )
+
+
+def log(msg):
+    """写 stderr 的诊断日志（避免污染 CLI 的 stdout JSON 行协议）。"""
+    print(msg, file=sys.stderr, flush=True)
+
+
+def save_credentials(creds):
+    """把凭证保存到用户目录（扫码登录成功后调用）。"""
+    os.makedirs(USER_DATA_DIR, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(USER_DATA_DIR, 0o700)  # 已存在目录也收紧（Windows 上忽略失败）
+    except OSError:
+        pass
+    data = creds.to_dict() if isinstance(creds, Credentials) else creds
+    with open(CREDENTIALS_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    try:
+        os.chmod(CREDENTIALS_FILE, 0o600)  # 收紧权限（Windows 上语义不同，忽略失败）
+    except OSError:
+        pass
+    return CREDENTIALS_FILE
+
+
+def load_credentials():
+    """从用户目录读取已保存的凭证；无则返回空 Credentials。"""
+    if os.path.exists(CREDENTIALS_FILE):
+        try:
+            with open(CREDENTIALS_FILE, encoding="utf-8") as f:
+                return Credentials.from_dict(json.load(f))
+        except Exception:
+            return Credentials()
+    return Credentials()
+
+
+def get_cred(credentials, name):
+    """从 Credentials 对象或 dict 中取一项凭证。"""
+    if credentials is None:
+        return None
+    if isinstance(credentials, dict):
+        return credentials.get(name)
+    return getattr(credentials, name, None)
+
+
+def ensure_node():
+    """确保 node 在 PATH（小红书签名需要）；返回 node 是否可用。
+
+    查找顺序：PATH → 环境变量 MULTICRAWL_NODE_BIN → dsh runtime（推荐编码地点，通配符）。
+    """
+    if shutil.which("node"):
+        return True
+    candidates = []
+    if NODE_BIN:
+        candidates.append(NODE_BIN)
+    if os.environ.get("MULTICRAWL_NODE_SCAN_DSH", "1") == "1":
+        runtimes = os.path.join(os.path.expanduser("~"), ".dsh", "dsh-runtimes")
+        if os.path.isdir(runtimes):
+            for rt in os.listdir(runtimes):
+                candidates.append(os.path.join(runtimes, rt, "dependencies", "node", "bin"))
+    for c in candidates:
+        if os.path.isdir(c):
+            os.environ["PATH"] = c + os.pathsep + os.environ.get("PATH", "")
+            if shutil.which("node"):
+                return True
+    return False

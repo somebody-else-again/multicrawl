@@ -1,0 +1,151 @@
+# multicrawl
+
+通用多平台内容采集库：在 **B站 / 知乎 / 微博 / 抖音 / 小红书 / 快手** 按**任意关键词**搜索内容，
+返回统一的 18 列结构，支持**浏览器扫码登录**（无需手动复制 cookie），并可一键导出 **CSV / Excel**。
+
+主题无关 —— 搜「AI」「美食」「旅行」或任何你想研究的话题都可以。
+
+## 特性
+
+- **6 平台统一接口**：`search(platform, keyword, count)`，关键词由你输入，不写死
+- **每平台多方式可选**：主方式 + MediaCrawler 候选项（见下方方式总览）
+- **浏览器扫码登录**：弹出浏览器用手机扫码，登录态自动保存到 `~/.multicrawl/`
+- **18 列统一输出**：平台、标题、作者、内容形式、时长档、热度档、播放/点赞/评论/转发等
+- **一键保存 CSV / Excel**：`save_records()` 导出 `.csv` 或 `.xlsx`
+- **环境自检**：`health` 命令报告 Python / playwright / f2 / httpx 依赖是否就绪
+- **零依赖起步**：B站 / 知乎 / 微博 只用 Python 标准库，开箱即用
+
+## 各平台方式总览
+
+每个平台有「主方式」和「MediaCrawler 候选项」两种可选（`method` 参数切换）。
+
+| 平台 | 主方式 | 档位 | 候选项 |
+|---|---|---|---|
+| B站 | `api` 公开API | 1 · 纯HTTP | `mediacrawler` |
+| 知乎 | `api` Cookie+搜索接口 | 1 · 纯HTTP | `mediacrawler` |
+| 微博 | `api` Cookie+主站接口 | 1 · 纯HTTP | `mediacrawler` |
+| 抖音 | `f2` f2本地签名 | 2 · 本地签名 | `mediacrawler` |
+| 小红书 | `xhs` Spider_XHS签名 | 2 · 本地签名 | `mediacrawler` |
+| 快手 | `direct` 页面算签名直连 | 3 · 页面签名+直连 | `mediacrawler` |
+
+> 不使用「浏览器交互 + 监听接口」方案（易触发风控）。
+
+## 快速开始
+
+### 1. 获取代码
+
+```bash
+git clone https://github.com/<你的用户名>/multicrawl.git
+cd multicrawl
+```
+
+### 2. 安装依赖（按需）
+
+| 平台 | 依赖 | 说明 |
+|---|---|---|
+| B站 / 知乎 / 微博 | 无 | Python 标准库，开箱即用 |
+| 抖音 | `pip install f2 httpx` | f2 本地签名 |
+| 快手 | `pip install playwright httpx` | 浏览器用本机 Edge |
+| 小红书 | Spider_XHS + node | 见下方 |
+| 导出 Excel | `pip install openpyxl` | `.xlsx` 保存 |
+
+> 一键安装全部 pip 依赖（不含 Spider_XHS / MediaCrawler 两个 git 仓库）：
+> `pip install -e ".[all]"`
+
+小红书签名库 Spider_XHS（从 GitHub 克隆到项目同级目录）：
+
+```bash
+git clone https://github.com/cv-cat/Spider_XHS.git
+```
+
+> 也可用环境变量 `SPIDER_XHS_DIR` 指定 Spider_XHS 所在目录。
+
+**MediaCrawler 候选项**（每个平台都有，作为主方式的备选）：
+
+```bash
+git clone https://github.com/NanmiCoder/MediaCrawler.git
+cd MediaCrawler && pip install -r requirements.txt
+```
+
+> 也可用环境变量 `MEDIACRAWLER_DIR` 指定 MediaCrawler 目录。
+
+### 3. 使用
+
+```python
+from multicrawl import search, search_all, save_records, list_methods, Credentials
+
+# 无登录平台（B站）直接搜
+records = search("bilibili", "AI", 20)
+
+# 需要登录的平台：先扫码登录一次（弹出浏览器，手机扫码）
+from multicrawl.auth import login
+login("weibo")
+login("zhihu")
+login("douyin")
+login("xiaohongshu")
+login("kuaishou")
+
+# 之后自动复用登录态
+records = search("weibo", "美食", 20)
+records = search_all("旅行", 20)          # 6 平台一起搜（未登录平台会被跳过，见下方说明）
+
+# 每个平台有多种方式可选
+list_methods("bilibili")                  # [{"id":"api",...},{"id":"mediacrawler",...}]
+records = search("bilibili", "AI", 20, method="mediacrawler")
+
+# 保存为 CSV 或 Excel
+save_records(records, "result.csv")
+save_records(records, "result.xlsx")
+```
+
+> `search_all` 对单个平台失败（如未登录、或 `method` 在该平台不可用）不中断整体，
+> 失败原因写 stderr，返回结果只包含成功的平台。想拿到全平台结果请先 `login()` 每个平台；
+> 跨平台传 `method` 时，唯一 6 平台通用的是 `mediacrawler`。
+
+## Python API
+
+| 函数 | 说明 |
+|---|---|
+| `search(platform, keyword, count=20, method=None, credentials=None)` | 单平台搜索，返回 18 列记录列表 |
+| `search_all(keyword, count=20, platforms=None)` | 多平台搜索（默认 6 平台），单平台失败不中断 |
+| `list_platforms()` | 返回可用平台 id 列表 |
+| `list_methods(platform=None)` | 返回平台可用方式（id / 名称 / 档位） |
+| `save_records(records, path)` | 保存为 `.csv` 或 `.xlsx` |
+| `login(platform)` | 浏览器扫码登录 |
+| `Credentials` | 凭证对象（也可用环境变量 `MULTICRAWL_*` 提供） |
+
+## 命令行（JSON 协议）
+
+```bash
+echo '{"command":"list-platforms"}' | python -m multicrawl.cli
+echo '{"command":"search","platform":"bilibili","keyword":"AI","count":20}' | python -m multicrawl.cli
+echo '{"command":"search","platform":"all","keyword":"AI","count":20,"save_path":"result.csv"}' | python -m multicrawl.cli
+echo '{"command":"health"}' | python -m multicrawl.cli
+```
+
+命令：`list-platforms` / `status` / `login` / `search` / `health`
+（stdin 每行一个 JSON 请求，stdout 每行一个 JSON 响应）。
+
+`search` 参数：
+
+| 参数 | 说明 |
+|---|---|
+| `platform` | 平台 id，或 `all`（6 平台一起搜） |
+| `keyword` | 搜索关键词（必填，由你输入） |
+| `count` | 期望条数（默认 20） |
+| `method` | 方式 id（见方式总览；省略用主方式） |
+| `save_path` | 保存路径，`.csv` / `.xlsx`（省略则不保存） |
+
+## 输出字段（18 列，主题无关）
+
+`platform` / `title` / `author` / `publish_time` / `content_type` / `duration_bucket` / `engagement_level` /
+`play_count` / `like_count` / `comment_count` / `share_count` / `coin_count` / `favorite_count` / `danmaku_count` /
+`duration_sec` / `data_source` / `keyword` / `url`
+
+## 登录态存储
+
+扫码登录后的凭证保存在 `~/.multicrawl/`（`credentials.json` + `browser_profile/`），删除该目录即可清除登录态。
+
+## 合规
+
+仅用于个人学习研究，采集平台公开聚合数据，请求已限流。请遵守各平台服务条款，勿高频批量采集。
