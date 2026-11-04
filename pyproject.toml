@@ -31,4 +31,5 @@ all = ["f2", "httpx", "playwright>=1.40", "openpyxl>=3.0"]
 multicrawl = "multicrawl.cli:main"
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["multicrawl*"]

@@ -20,8 +20,15 @@ import shutil
 import sys
 from dataclasses import dataclass, field, asdict
 
-# 项目根
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 项目根（兼容 src layout 与 flat layout）
+def _repo_root():
+    pkg_dir = os.path.dirname(os.path.abspath(__file__))  # .../multicrawl 包目录
+    parent = os.path.dirname(pkg_dir)
+    # src layout：包在 <root>/src/multicrawl；flat layout：包在 <root>/multicrawl
+    return os.path.dirname(parent) if os.path.basename(parent) == "src" else parent
+
+
+ROOT = _repo_root()
 DATA_DIR = os.path.join(ROOT, "data")
 
 # 用户数据目录：登录态 + 凭证（使用者自己扫码产生，可删除）
