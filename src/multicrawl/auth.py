@@ -155,6 +155,35 @@ def login(platform):
     return creds
 
 
+def logout(platform=None):
+    """退出登录：清除指定平台（或全部平台）的登录态。
+
+    :param platform: 平台 id；None 或 'all' 则清除全部
+    :return: 更新后的 status()
+    """
+    creds = load_credentials()
+    data = creds.to_dict()
+    field_map = {
+        "zhihu": ["zhihu_cookie"],
+        "weibo": ["weibo_cookie"],
+        "douyin": ["douyin_cookie", "douyin_ms_token"],
+        "xiaohongshu": ["xhs_cookie"],
+        "kuaishou": ["kuaishou_profile_dir", "kuaishou_cookie"],
+    }
+    if platform in (None, "all"):
+        for fields in field_map.values():
+            for f in fields:
+                data[f] = ""
+    elif platform in field_map:
+        for f in field_map[platform]:
+            data[f] = ""
+    else:
+        raise ValueError(f"不支持的平台 {platform!r}，可退出平台：{sorted(field_map)}")
+    save_credentials(Credentials.from_dict(data))
+    log(f"已退出登录：{platform or '全部'}")
+    return status()
+
+
 def status():
     """各平台登录态概览（供 UI/CLI 展示）。"""
     c = load_credentials()

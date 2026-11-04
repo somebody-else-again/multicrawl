@@ -14,7 +14,7 @@ import json
 import sys
 
 from . import config, search, search_all, list_platforms, list_methods, save_records, default_save_path
-from .auth import login, status
+from .auth import login, status, logout
 
 
 def emit(obj):
@@ -51,6 +51,9 @@ def handle(req):
         return {"ok": True, "health": check_health()}
     if cmd == "status":
         return {"ok": True, "status": status()}
+    if cmd == "logout":
+        platform = req.get("platform")
+        return {"ok": True, "status": logout(platform)}
     if cmd == "login":
         platform = req.get("platform")
         emit({"ok": True, "phase": "waiting_scan", "platform": platform})
