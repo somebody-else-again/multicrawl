@@ -54,6 +54,11 @@ class XiaohongshuScraper(BaseScraper):
             success, msg, notes = api.search_some_note(keyword, count, 0, 0, 0, 0, 0, None)
         except TypeError as e:
             raise RuntimeError(f"Spider_XHS search_some_note 签名不匹配（{sig}）：{e}") from e
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if any(w in msg for w in ("没有权限", "权限访问", "登录", "cookie", "Cookie", "session", "已过期", "失效", "过期")):
+                raise RuntimeError("小红书登录态失效或未登录，请重新扫码登录（UI 面板点「扫码登录」）") from e
+            raise RuntimeError(f"小红书搜索失败: {msg}") from e
         if not success:
             raise RuntimeError(f"小红书搜索失败: {msg}")
         return [self._parse(n) for n in (notes or []) if n]
