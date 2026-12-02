@@ -37,6 +37,46 @@ def _wait_login(ctx, url, names, timeout=240, interval=2):
     return None
 
 
+def _wait_login2(ctx, url, names, page=None, js=None, timeout=240, interval=2):
+    """轮询等待登录态：目标 cookie 出现 或 页面 JS 判据为真（如抖音的
+    localStorage HasUserLogin=="1"，见 MediaCrawler douyin/login.py
+    check_login_state）。返回 cookies 或 None（超时）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            cookies = ctx.cookies(url)
+        except Exception:
+            cookies = []
+        if any(c.get("name") in names for c in cookies):
+            return cookies
+        if page is not None and js:
+            try:
+                if page.evaluate(js):
+                    return cookies
+            except Exception:
+                pass
+        time.sleep(interval)
+    return None
+
+
+def _ensure_login_dialog(page):
+    """主动点击「登录」按钮弹出二维码（抖音/快手首页不会自动弹登录框，
+    参考 MediaCrawler 的 popup_login_dialog/login_by_qrcode）。"""
+    for selector in (
+            "text=登录",
+            "xpath=//p[text()='登录']",
+            "xpath=//span[text()='登录']",
+            "xpath=//div[@id='login-panel-new']"):
+        try:
+            el = page.locator(selector).first
+            if el.count() > 0 and el.is_visible():
+                el.click(timeout=2000)
+                time.sleep(1)
+                break
+        except Exception:
+            continue
+
+
 def _login_zhihu():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -87,7 +127,12 @@ def _login_douyin():
             page = ctx.new_page()
             page.goto("https://www.douyin.com/", wait_until="domcontentloaded")
             log("请在浏览器中扫码登录抖音……")
-            cookies = _wait_login(ctx, "https://www.douyin.com", {"sessionid"})
+            _ensure_login_dialog(page)
+            # 登录成功标志（MediaCrawler 判据）：localStorage HasUserLogin=="1" 或 cookie sessionid
+            cookies = _wait_login2(
+                ctx, "https://www.douyin.com", {"sessionid"},
+                page=page, js="() => localStorage.getItem('HasUserLogin') === '1'",
+                timeout=300)
             if cookies:
                 ms_token = page.evaluate("localStorage.getItem('xmst') || ''")
         finally:
@@ -128,6 +173,7 @@ def _login_kuaishou():
             page = ctx.new_page()
             page.goto("https://www.kuaishou.com/?isHome=1", wait_until="domcontentloaded")
             log("请在浏览器中扫码登录快手……")
+            _ensure_login_dialog(page)
             # 新网页版登录态标志是 passToken（userId 可能是匿名/游客态也会出现的 cookie）
             cookies = _wait_login(ctx, "https://www.kuaishou.com", {"passToken", "userId"}, timeout=300)
             if cookies and not any(c.get("name") == "passToken" for c in cookies):
