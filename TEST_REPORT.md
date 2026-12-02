@@ -77,9 +77,9 @@
 | bilibili | ✅ 公开 API（真实 5 条） | ⚠️ 未测（B 站无 cookie，MC bilibili 强制登录） |
 | zhihu | ✅ cookie + search_v3（真实 2 条） | ✅ cookie 注入（真实 5 条） |
 | weibo | ✅ cookie + ajax（真实 2 条） | ✅ cookie 注入（真实 5 条） |
-| douyin | ⚠️ 风控（verify_check，凭证已自动清理） | ⚠️ 无 cookie（凭证已清理） |
-| xiaohongshu | ⚠️ 无权限（凭证已自动清理） | ⚠️ 无 cookie（凭证已清理） |
-| kuaishou | ✅ 页面算签名直连（真实 5 条） | ⚠️ 需 cookie 串（当前仅有 profile_dir） |
+| douyin | ⚠️ 风控（verify_check）——登录修复后重新扫码待验证 | ⚠️ 无 cookie（凭证已清理） |
+| xiaohongshu | ⚠️ 账号风控（无搜索权限）——登录态已保留，网页端过人机验证后重试 | ⚠️ 无 cookie（凭证已清理） |
+| kuaishou | ✅ 页面算签名直连（真实 5 条） | ⚠️ 需 cookie 串（登录修复后已保存 cookie） |
 
 ## 6. 本次测试修复的问题
 
@@ -94,12 +94,25 @@
 3. `cli.py` count=0 静默改回 20 的问题（`int(raw) if raw not in (None, "") else 20`）。
 4. `history.py` export_batch 循环内死代码移除。
 5. `d3edac2 fix: export_batch 对不支持的导出格式抛 ValueError 而非静默忽略`。
+6. **登录态失效全面处理**（提交 `aef9351`）：登录前清理旧 token（防网页自动识别过期 token）、
+   登录后探针验证（zhihu /api/v4/me、weibo 主站 ajax、douyin passport、xhs selfinfo）、
+   采集器失效识别（zhihu 401/403、weibo Visitor System/非 JSON、douyin 401/403、MC exit != 0）
+   自动 `mark_expired` 清凭证、UI 搜索后刷新登录状态。
+7. **抖音/快手登录修复**（提交 `8df7a37`）：douyin 与 kuaishou 的 Playwright profile
+   分拆（`~/.multicrawl/douyin_profile` 与 `~/.multicrawl/kuaishou_profile`），消除互相清登录态；
+   快手登录检测改为 `passToken`（MediaCrawler 的登录判据）+ 登录后保存 `kuaishou_cookie` 串；
+   抖音探针对风控响应不再误判失效回滚。
+8. **小红书风控不误清凭证**：服务端「没有权限访问」属账号风控（非登录态失效），
+   登录态保留并提示网页端完成人机验证；「登录/cookie/session/已过期」仍自动清理。
+9. **CLI stdin/stdout 强制 UTF-8**（`cli.py` 的 `_force_utf8_stdio()`）：宿主插件以 UTF-8
+   写请求行时，中文系统 GBK 解码产生孤儿 surrogate 导致 `'utf-8' codec can't encode
+   character '\udcaf'`（B 站搜索复现）。修复后 B 站/zhihu/weibo CLI 与 HTTP 层中文关键词均正常。
 
 ## 7. 已知说明
 
-- douyin 与 xiaohongshu 当前登录态已被风控/过期自动清理（凭证清空 + expired 标记），
-  重新扫码登录后即可恢复采集——这是「登录态过期自动清理」功能的预期行为。
-- kuaishou 走 MediaCrawler 候选项需要 `kuaishou_cookie`（当前凭证只有 profile_dir）；
-  主方式（direct）不受影响。
+- douyin 当前登录态已过期被自动清理（凭证清空 + expired 标记）；xhs 属账号风控，
+  登录态已保留——两者都需重新扫码登录（douyin）或在网页端完成人机验证（xhs）后恢复采集。
+- kuaishou 主方式（direct）依赖 Playwright profile（登录后自动保存）；
+  走 MediaCrawler 候选项需要 `kuaishou_cookie` 串（登录修复后已自动保存）。
 - 依赖目录 `C:\code\multicrawl-deps`（106 包）由自研安装器 `_rebuild_deps.py` 构建，
   无 wheel 改动、无 extras 全家桶、无 sdist 根文件污染。
