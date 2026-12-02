@@ -194,9 +194,20 @@ def ensure_playwright_node():
     root = _repo_root()
     if root:
         blocked.append(root)
+    # playwright 包所在顶层目录（例如依赖装在 C:\\code\\multicrawl-deps 时，
+    # driver node 就在其子目录，同样会被沙箱降级）——直接由包位置推断，无需环境变量
+    try:
+        import playwright
+
+        pkg_dir = os.path.dirname(os.path.abspath(playwright.__file__))  # .../playwright
+        blocked.append(os.path.dirname(pkg_dir))                        # .../multicrawl-deps
+    except Exception:  # noqa: BLE001
+        pass
     deps = os.environ.get("MULTICRAWL_DEPS_DIR") or ""
     if deps:
         blocked.append(os.path.abspath(deps))
+    # dsh runtime 目录（~/.dsh/dsh-runtimes/*/dependencies/node）同样受沙箱降级影响
+    blocked.append(os.path.join(os.path.expanduser("~"), ".dsh"))
     if not blocked:
         return ""
 

@@ -105,3 +105,30 @@ def test_index_survives_bad_lines(env):
     entries = history.list_history(20)
     assert len(entries) == 1
     assert entries[0]["keyword"] == "kw"
+
+
+def test_history_records_failed_report(env):
+    # 失败报告也写历史：ok_platforms=0，批次文件含失败原因
+    bid = history.record_history(
+        "kw", ["test"], 3, None, [],
+        {"test": {"ok": False, "count": 0, "error": "模拟失败"}})
+    entries = history.list_history(20)
+    assert entries[0]["batch_id"] == bid
+    assert entries[0]["total"] == 0
+    assert entries[0]["ok_platforms"] == 0
+    batch = history.load_batch(bid)
+    assert batch["report"]["test"]["ok"] is False
+    assert batch["report"]["test"]["error"] == "模拟失败"
+
+
+def test_export_batch_bad_format_raises(env):
+    import pytest
+    bid = history.record_history("kw", ["test"], 1, None, [_sample_record()],
+                                 {"test": {"ok": True, "count": 1, "error": ""}})
+    with pytest.raises(ValueError):
+        history.export_batch(bid, ["json"])
+
+
+def test_list_history_empty_dir(env):
+    # 从未写过历史 → 空列表（不抛异常）
+    assert history.list_history(50) == []

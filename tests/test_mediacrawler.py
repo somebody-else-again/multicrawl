@@ -53,7 +53,7 @@ def test_to_record():
     assert rec["platform"] == "douyin"
     assert len(rec["title"]) == 200  # 截断
     assert rec["author"] == "作者A"
-    assert rec["like_count"] == "12"
+    assert rec["like_count"] == 12  # 字符串数字统一转 int
     assert rec["comment_count"] == 3
     assert rec["play_count"] == 456
     assert rec["url"] == "https://example.com/v/1"

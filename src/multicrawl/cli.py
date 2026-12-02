@@ -76,7 +76,10 @@ def handle(req):
         if not keyword:
             return {"ok": False, "error": "缺少 keyword（搜索关键词由用户输入）"}
         try:
-            count = int(req.get("count") or 20)
+            raw = req.get("count")
+            count = int(raw) if raw not in (None, "") else 20
+            if count <= 0:
+                count = 20
         except (TypeError, ValueError):
             count = 20
         method = req.get("method")

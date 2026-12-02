@@ -144,7 +144,5 @@ def export_batch(batch_id, formats):
         ts = None
     paths = []
     for ext in formats or ("csv",):
-        if ext not in ("csv", "xlsx"):
-            continue
         paths.append(save_records(records, default_save_path(keyword, ext, ts=ts)))
     return paths

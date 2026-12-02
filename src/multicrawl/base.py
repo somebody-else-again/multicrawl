@@ -29,7 +29,7 @@ class BaseScraper:
         if not self.MC_PLATFORM:
             raise ValueError(f"{self.platform} 不支持 MediaCrawler 方式")
         from . import mediacrawler
-        return mediacrawler.search(self.platform, keyword, count)
+        return mediacrawler.search(self.platform, keyword, count, credentials=credentials)
 
     def _require(self, value, what):
         if not value:
