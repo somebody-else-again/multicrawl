@@ -12,6 +12,8 @@
 - **浏览器扫码登录**：弹出浏览器用手机扫码，登录态自动保存到 `~/.multicrawl/`
 - **18 列统一输出**：平台、标题、作者、内容形式、时长档、热度档、播放/点赞/评论/转发等
 - **一键保存 CSV / Excel**：`save_records()` 导出 `.csv` 或 `.xlsx`
+- **逐平台采集报告**：`search_report()` 返回每平台成功/失败明细，不再静默吞掉失败
+- **搜索历史 + 事后导出**：每次搜索自动存档，之后随时回看并补导出 CSV / Excel
 - **环境自检**：`health` 命令报告 Python / playwright / f2 / httpx 依赖是否就绪
 - **零依赖起步**：B站 / 知乎 / 微博 只用 Python 标准库，开箱即用
 
@@ -111,6 +113,16 @@ login("kuaishou")
 records = search("weibo", "美食", 20)
 records = search_all("旅行", 20)          # 6 平台一起搜（未登录平台会被跳过，见下方说明）
 
+# 逐平台采集报告 + 自动写历史（推荐；返回 结果, 报告, 批次号）
+records, report, batch_id = search_report("AI", 20)
+print(report)   # {"bilibili": {"ok": true, "count": 5}, "douyin": {"ok": false, "error": "..."}}
+
+# 历史：回看最近批次、读某批全量结果、事后导出
+from multicrawl.history import list_history, load_batch, export_batch
+list_history(10)                          # 最近的搜索批次（摘要）
+batch = load_batch(batch_id)              # 某批的完整记录
+export_batch(batch_id, ["csv", "xlsx"])   # 搜索时没保存？事后补导出
+
 # 每个平台有多种方式可选
 list_methods("bilibili")                  # [{"id":"api",...},{"id":"mediacrawler",...}]
 records = search("bilibili", "AI", 20, method="mediacrawler")
@@ -120,6 +132,16 @@ save_records(records, "result.csv")
 save_records(records, "result.xlsx")
 ```
 
+## 运行测试
+
+```bash
+pip install pytest          # 仅测试需要；本机已装可跳过
+python -m pytest tests -q   # 25 项：schema / 去重 / 报告 / 历史 / 登录态过期
+```
+
+测试全程不联网、不触碰真实登录态：凭证与历史都会重定向到临时目录，
+`search` 的平台实现被替身替换，可离线快速回归。
+
 > `search_all` 对单个平台失败（如未登录、或 `method` 在该平台不可用）不中断整体，
 > 失败原因写 stderr，返回结果只包含成功的平台。想拿到全平台结果请先 `login()` 每个平台；
 > 跨平台传 `method` 时，唯一 6 平台通用的是 `mediacrawler`。
@@ -128,13 +150,23 @@ save_records(records, "result.xlsx")
 
 | 函数 | 说明 |
 |---|---|
-| `search(platform, keyword, count=20, method=None, credentials=None)` | 单平台搜索，返回 18 列记录列表 |
+| `search(platform, keyword, count=20, method=None, credentials=None)` | 单平台搜索，返回 18 列记录列表（已按 url 去重） |
 | `search_all(keyword, count=20, platforms=None)` | 多平台搜索（默认 6 平台），单平台失败不中断 |
+| `search_report(keyword, count=20, platforms=None, method=None, record=True)` | 返回 `(records, report, batch_id)`；默认写入搜索历史 |
 | `list_platforms()` | 返回可用平台 id 列表 |
 | `list_methods(platform=None)` | 返回平台可用方式（id / 名称 / 档位） |
 | `save_records(records, path)` | 保存为 `.csv` 或 `.xlsx` |
 | `login(platform)` | 浏览器扫码登录 |
 | `Credentials` | 凭证对象（也可用环境变量 `MULTICRAWL_*` 提供） |
+
+搜索历史（`multicrawl.history`）：
+
+| 函数 | 说明 |
+|---|---|
+| `record_history(keyword, platform, count, method, records, report, saved=None)` | 写入一个批次（返回 batch_id） |
+| `list_history(limit=50)` | 最近批次摘要，最新在前 |
+| `load_batch(batch_id)` | 读取某批全量记录（含 report） |
+| `export_batch(batch_id, formats)` | 事后导出某批为 csv / xlsx |
 
 ## 命令行（JSON 协议）
 
@@ -142,10 +174,13 @@ save_records(records, "result.xlsx")
 echo '{"command":"list-platforms"}' | python -m multicrawl.cli
 echo '{"command":"search","platform":"bilibili","keyword":"AI","count":20}' | python -m multicrawl.cli
 echo '{"command":"search","platform":"all","keyword":"AI","count":20,"save_path":"result.csv"}' | python -m multicrawl.cli
+echo '{"command":"history","limit":10}' | python -m multicrawl.cli
+echo '{"command":"history-detail","batch_id":"20261202_131001_1ca1"}' | python -m multicrawl.cli
+echo '{"command":"save","batch_id":"20261202_131001_1ca1","formats":["csv","xlsx"]}' | python -m multicrawl.cli
 echo '{"command":"health"}' | python -m multicrawl.cli
 ```
 
-命令：`list-platforms` / `status` / `login` / `search` / `health`
+命令：`list-platforms` / `status` / `login` / `search` / `history` / `history-detail` / `save` / `health`
 （stdin 每行一个 JSON 请求，stdout 每行一个 JSON 响应）。
 
 `search` 参数：
@@ -157,6 +192,9 @@ echo '{"command":"health"}' | python -m multicrawl.cli
 | `count` | 期望条数（默认 20） |
 | `method` | 方式 id（见方式总览；省略用主方式） |
 | `save_path` | 保存路径，`.csv` / `.xlsx`（省略则不保存） |
+
+`search` 响应还带 `report`（逐平台成功/失败明细）、`batch_id`（本次搜索的批次号）、`targets`（实际搜索的平台列表）。
+`save` 用于事后导出某批：`batch_id` + `formats`（`["csv","xlsx"]`）。
 
 ## 输出字段（18 列，主题无关）
 

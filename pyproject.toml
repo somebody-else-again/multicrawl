@@ -20,6 +20,9 @@ dependencies = []
 [project.urls]
 Repository = "https://github.com/<你的用户名>/multicrawl"
 
+# 测试运行依赖（pytest 不在运行依赖里；用户可选装）
+test = ["pytest>=8.0"]
+
 [project.optional-dependencies]
 # 扫码登录（全部平台的扫码登录都依赖 Playwright）
 login = ["playwright>=1.40"]
@@ -40,3 +43,6 @@ multicrawl = "multicrawl.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["multicrawl*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

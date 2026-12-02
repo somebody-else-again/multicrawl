@@ -4,7 +4,7 @@
 
 def infer_content_type(platform, duration_sec=0):
     if platform == "bilibili":
-        return "横屏中长视频" if duration_sec > 60 else "竖屏短视频"
+        return "横屏中长视频" if (duration_sec or 0) > 60 else "竖屏短视频"
     if platform in ("douyin", "kuaishou"):
         return "竖屏短视频"
     if platform == "xiaohongshu":

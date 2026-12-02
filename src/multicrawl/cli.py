@@ -9,12 +9,17 @@ login 命令会先输出一行 ``{"phase":"waiting_scan",...}``，完成后输�
   {"command":"status"}
   {"command":"login", "platform":"xiaohongshu"}
   {"command":"search", "platform":"bilibili", "keyword":"你的关键词", "count":20}
+  {"command":"history", "limit":50}
+  {"command":"history-detail", "batch_id":"20261202_133000_ab12"}
+  {"command":"save", "batch_id":"20261202_133000_ab12", "formats":["csv","xlsx"]}
 """
 import json
 import sys
 
-from . import config, search, search_all, list_platforms, list_methods, save_records, default_save_path
+from . import (config, search, search_report, list_platforms, list_methods,
+               save_records, default_save_path)
 from .auth import login, status, logout
+from .history import list_history, load_batch, export_batch
 
 
 def emit(obj):
@@ -76,9 +81,12 @@ def handle(req):
             count = 20
         method = req.get("method")
         if platform == "all":
-            records = search_all(keyword, count, method=method)
+            records, report, batch_id = search_report(keyword, count, method=method)
+            targets = list_platforms()
         else:
-            records = search(platform, keyword, count, method=method)
+            records, report, batch_id = search_report(
+                keyword, count, platforms=[platform], method=method)
+            targets = [platform]
         saved = []
         save_path = (req.get("save_path") or "").strip()
         if save_path:
@@ -88,7 +96,26 @@ def handle(req):
             for ext in save_formats:
                 if ext in ("csv", "xlsx"):
                     saved.append(save_records(records, default_save_path(keyword, ext)))
-        return {"ok": True, "records": records, "saved": saved if saved else None}
+        return {"ok": True, "records": records, "report": report, "batch_id": batch_id,
+                "targets": targets, "saved": saved if saved else None}
+    if cmd == "history":
+        try:
+            limit = int(req.get("limit") or 50)
+        except (TypeError, ValueError):
+            limit = 50
+        return {"ok": True, "history": list_history(limit)}
+    if cmd == "history-detail":
+        batch = load_batch(req.get("batch_id") or "")
+        if batch is None:
+            return {"ok": False, "error": "找不到该批次（或批次文件已损坏）"}
+        return {"ok": True, "batch": batch}
+    if cmd == "save":
+        formats = req.get("formats") or ["csv"]
+        try:
+            paths = export_batch(req.get("batch_id") or "", formats)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "saved": paths}
     return {"ok": False, "error": f"未知命令 {cmd!r}"}
 
 

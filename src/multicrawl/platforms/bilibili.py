@@ -47,6 +47,21 @@ class BilibiliScraper(BaseScraper):
                 time.sleep(backoff)
         raise last
 
+    def _parse_duration(self, s):
+        """解析 'MM:SS' 或 'HH:MM:SS' 时长字符串为秒。"""
+        if not s or not isinstance(s, str):
+            return 0
+        parts = s.split(":")
+        try:
+            parts = [int(p) for p in parts]
+        except ValueError:
+            return 0
+        if len(parts) == 2:
+            return parts[0] * 60 + parts[1]
+        if len(parts) == 3:
+            return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        return 0
+
     def _search_api(self, keyword, count=20, **kwargs):
         records, seen = [], set()
         page = 1
@@ -70,41 +85,42 @@ class BilibiliScraper(BaseScraper):
                 title = EM_RE.sub("", v.get("title") or "").strip()
                 if not bvid or not title or bvid in seen:
                     continue
-                seen.add(bvid)  # 先入 seen，避免 _detail 失败后重复请求
-                rec = self._detail(bvid, v)
-                if rec:
-                    records.append(rec)
-                    if len(records) >= count:
-                        break
+                seen.add(bvid)
+                records.append(self._from_meta(bvid, title, v))
+                if len(records) >= count:
+                    break
             page += 1
             time.sleep(0.4)
         return records[:count]
 
-    def _detail(self, bvid, meta):
-        url = f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}"
-        try:
-            j = self._fetch_json(url, retries=2)
-        except Exception:
-            return None
-        if j.get("code") != 0:
-            return None
-        d = j.get("data") or {}
-        st = d.get("stat") or {}
-        pub = d.get("pubdate") or meta.get("pubdate") or 0
+    def _from_meta(self, bvid, title, v):
+        """直接用搜索接口的 meta 填表（零额外请求）；author 缺失时补一次 view。"""
+        author = (v.get("author") or v.get("uname") or "").strip()
+        if not author:
+            # 搜索 meta 偶尔不含作者，单条补一次 view 请求
+            url = f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}"
+            try:
+                j = self._fetch_json(url, retries=1)
+                if j.get("code") == 0:
+                    d = j.get("data") or {}
+                    author = ((d.get("owner") or {}).get("name") or "").strip()
+            except Exception:
+                pass
+        pub = v.get("pubdate") or 0
         ts = datetime.fromtimestamp(pub, tz=CST).strftime("%Y-%m-%d %H:%M:%S") if pub else ""
         return {
             "platform": "bilibili",
-            "title": (d.get("title") or meta.get("title") or "").strip(),
-            "author": (d.get("owner") or {}).get("name") or meta.get("author", ""),
+            "title": title,
+            "author": author,
             "publish_time": ts,
-            "duration_sec": d.get("duration") or meta.get("duration") or 0,
-            "play_count": st.get("view", 0),
-            "like_count": st.get("like", 0),
-            "comment_count": st.get("reply", 0),
-            "share_count": st.get("share", 0),
-            "coin_count": st.get("coin", 0),
-            "favorite_count": st.get("favorite", 0),
-            "danmaku_count": st.get("danmaku", 0),
+            "duration_sec": self._parse_duration(v.get("duration")),
+            "play_count": v.get("play", 0),
+            "like_count": v.get("like", 0),
+            "comment_count": v.get("review", 0),
+            "share_count": None,  # 搜索 meta 无分享数，需详情接口
+            "coin_count": None,  # 需详情接口，meta 不提供
+            "favorite_count": v.get("favorites", 0),
+            "danmaku_count": v.get("danmaku", 0),
             "url": f"https://www.bilibili.com/video/{bvid}",
             "data_source": "real",
         }
