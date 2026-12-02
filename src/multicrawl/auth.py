@@ -4,8 +4,13 @@
 登录态保存到用户目录 ``~/.multicrawl/``（credentials.json + browser_profile/）。
 提示信息走 stderr（config.log），保证 JSON CLI 的 stdout 纯净。
 """
+import json
 import os
+import shutil
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from . import config
 from .config import Credentials, load_credentials, save_credentials, log
@@ -149,8 +154,155 @@ FIELD_MAP = {
 }
 
 
+def _zhihu_probe(cookie):
+    """知乎登录态验证：/api/v4/me 有效返回 uid；失效是 HTTP 401。"""
+    req = urllib.request.Request(
+        "https://www.zhihu.com/api/v4/me?include=email,is_active,is_bind_phone",
+        headers={"User-Agent": config.UA, "Referer": "https://www.zhihu.com/",
+                 "Cookie": cookie})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            if r.status != 200:
+                return False, f"接口返回 HTTP {r.status}"
+            data = json.loads(r.read().decode("utf-8", "replace"))
+            return (True, "") if data.get("id") else (False, f"返回体无登录信息：{str(data)[:100]}")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "登录态已失效（HTTP %d）" % e.code
+        return None  # 其他状态码：网络/风控，不判定失效
+    except Exception:
+        return None
+
+
+def _weibo_probe(cookie):
+    """微博登录态验证：主站 ajax 搜索带失效 cookie 会返回 Sina Visitor System 页面。"""
+    q = urllib.parse.quote("test")
+    req = urllib.request.Request(
+        f"https://weibo.com/ajax/statuses/search?q={q}&page=1&pageid=weibo",
+        headers={"User-Agent": config.UA, "Referer": "https://weibo.com/",
+                 "Cookie": cookie, "X-Requested-With": "XMLHttpRequest"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = r.read().decode("utf-8", "replace")[:2000]
+            if "Sina Visitor System" in body:
+                return False, "登录态已失效（被跳转到新浪通行证验证页）"
+            try:
+                data = json.loads(body)
+            except Exception:
+                return False, "搜索接口返回了非 JSON 响应（登录态异常）"
+            if not data.get("ok"):
+                return False, f"搜索接口返回 ok=0（{str(data)[:120]}）"
+            return True, ""
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "登录态已失效（HTTP %d）" % e.code
+        return None
+    except Exception:
+        return None
+
+
+def _douyin_probe(cookie):
+    """抖音登录态验证：登录接口 /passport/web/user/login 返回 data 即有效。"""
+    req = urllib.request.Request(
+        "https://www.douyin.com/passport/web/user/login/",
+        headers={"User-Agent": config.UA, "Referer": "https://www.douyin.com/",
+                 "Cookie": cookie})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            if r.status != 200:
+                return False, f"登录接口返回 HTTP {r.status}"
+            data = json.loads(r.read().decode("utf-8", "replace"))
+            if data.get("data"):
+                return True, ""
+            return False, "登录接口无用户信息（未登录）"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "登录态已失效（HTTP %d）" % e.code
+        return None
+    except Exception:
+        return None
+
+
+def _xhs_probe(cookie):
+    """小红书登录态验证：selfinfo 接口 data.user_id 存在即有效。"""
+    req = urllib.request.Request(
+        "https://www.xiaohongshu.com/api/sns/web/v1/user/selfinfo",
+        headers={"User-Agent": config.UA, "Referer": "https://www.xiaohongshu.com/",
+                 "Cookie": cookie})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            if r.status != 200:
+                return False, f"selfinfo 返回 HTTP {r.status}"
+            data = json.loads(r.read().decode("utf-8", "replace"))
+            user = (data.get("data") or {}).get("user") or data.get("data") or {}
+            if user.get("user_id") or user.get("userid"):
+                return True, ""
+            return False, f"selfinfo 无用户信息：{str(data)[:100]}"
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "登录态已失效（HTTP %d）" % e.code
+        return None
+    except Exception:
+        return None
+
+
+# 平台 -> 登录后有效性验证函数：返回 (ok, reason) 判定登录成功；
+# 返回 None 表示「无法验证（网络故障等）」，不因验证失败而丢掉已保存的登录态。
+VALIDATE_AFTER_LOGIN = {
+    "zhihu": lambda patch: _zhihu_probe(patch.get("zhihu_cookie", "")),
+    "weibo": lambda patch: _weibo_probe(patch.get("weibo_cookie", "")),
+    "douyin": lambda patch: _douyin_probe(patch.get("douyin_cookie", "")),
+    "xiaohongshu": lambda patch: _xhs_probe(patch.get("xhs_cookie", "")),
+    "kuaishou": lambda patch: (True, ""),  # 登录页面等待逻辑已确认登录态，不做额外探测
+}
+
+
+def _profile_dirs_for(data, platform):
+    """该平台登录用的持久化浏览器 profile 目录集合。"""
+    dirs = set()
+    if platform == "douyin":
+        dirs.add(config.BROWSER_PROFILE)
+    elif platform == "kuaishou":
+        dirs.add(config.BROWSER_PROFILE)
+        if data.get("kuaishou_profile_dir"):
+            dirs.add(data["kuaishou_profile_dir"])
+    return dirs
+
+
+def _remove_profiles(data, platform):
+    """删除平台的持久化浏览器 profile（里面的旧 token 会污染下次登录检测）。"""
+    for profile_dir in _profile_dirs_for(data, platform):
+        if profile_dir and os.path.isdir(profile_dir):
+            for root, _dirs, files in os.walk(profile_dir):
+                for fn in files:
+                    try:
+                        os.remove(os.path.join(root, fn))
+                    except OSError:
+                        pass
+            try:
+                shutil.rmtree(profile_dir, ignore_errors=True)
+            except Exception:
+                pass
+
+
+def _clear_platform(data, platform):
+    """清空一个平台的全部登录态（凭证字段 + 持久化 profile 目录 + expired 标记）。"""
+    # 先删持久化 profile（要在字段清空前读目录路径），
+    # 旧 token 会让登录页自动带出失效账号，扫码时检测到的是旧 cookie 而非新登录态
+    _remove_profiles(data, platform)
+    for f in FIELD_MAP.get(platform, []):
+        data[f] = ""
+    if platform in ("douyin", "kuaishou"):
+        data["kuaishou_profile_dir"] = ""
+
+
 def login(platform):
-    """扫码登录指定平台，持久化登录态，返回更新后的 Credentials。"""
+    """扫码登录指定平台，持久化登录态，返回更新后的 Credentials。
+
+    登录前清空该平台旧登录态（旧 cookie 会让登录页自动带出失效账号，
+    扫码检测可能误读旧 token）；登录后用平台接口验证有效性，验证失败
+    则回滚（不保存、不破坏已有凭证）。
+    """
     if platform == "bilibili":
         log("B站无需登录，公开接口可直接采集。")
         return load_credentials()
@@ -158,11 +310,34 @@ def login(platform):
     handler = LOGIN_HANDLERS.get(platform)
     if handler is None:
         raise ValueError(f"不支持的平台 {platform!r}，可登录平台：{sorted(LOGIN_HANDLERS)}")
+    data = load_credentials().to_dict()
+    _clear_platform(data, platform)       # 登录前清旧 token（防止旧 cookie 被误识别）
+    expired = dict(data.get("expired") or {})
+    expired.pop(platform, None)           # 只清当前平台的失效标记，其他平台不受影响
+    data["expired"] = expired
+    save_credentials(Credentials.from_dict(data))
     patch = handler()
     creds = Credentials.from_dict({**load_credentials().to_dict(), **patch})
     expired = dict(creds.expired or {})
     expired.pop(platform, None)          # 登录成功：清除该平台的失效标记
     creds.expired = expired
+    validator = VALIDATE_AFTER_LOGIN.get(platform)
+    ok, reason = (True, "")
+    if validator is not None:
+        result = validator(patch)
+        if result is not None:
+            ok, reason = result
+    if not ok:
+        # 验证失败：清掉刚扫到但无效的登录态（防止过期 token 残留被下次误识别），
+        # 标记失效，让 UI 显示「登录过期」并提示重新扫码。
+        data = creds.to_dict()
+        _clear_platform(data, platform)
+        data["expired"] = dict(data.get("expired") or {})
+        data["expired"][platform] = reason
+        save_credentials(Credentials.from_dict(data))
+        log(f"[{platform}] 登录态验证失败：{reason}")
+        raise RuntimeError(
+            f"{platform} 登录态验证失败：{reason}。请重新扫码登录（UI 面板点「扫码登录」）")
     save_credentials(creds)
     log(f"已保存 {platform} 登录态 -> {config.CREDENTIALS_FILE}")
     return creds
@@ -175,15 +350,16 @@ def logout(platform=None):
     :return: 更新后的 status()
     """
     data = load_credentials().to_dict()
-    expired = dict(data.get("expired") or {})
     if platform in (None, "all"):
         for fields in FIELD_MAP.values():
             for f in fields:
                 data[f] = ""
+        for p in FIELD_MAP:
+            _remove_profiles(data, p)
         expired = {}
     elif platform in FIELD_MAP:
-        for f in FIELD_MAP[platform]:
-            data[f] = ""
+        _clear_platform(data, platform)
+        expired = dict(data.get("expired") or {})
         expired.pop(platform, None)
     else:
         raise ValueError(f"不支持的平台 {platform!r}，可退出平台：{sorted(FIELD_MAP)}")
@@ -202,8 +378,8 @@ def mark_expired(platform, reason=""):
     if platform not in FIELD_MAP:
         return status()
     data = load_credentials().to_dict()
-    for f in FIELD_MAP[platform]:
-        data[f] = ""
+    # 凭证字段 + 持久化 profile（旧 token 残留会让登录页自动带出失效账号）
+    _clear_platform(data, platform)
     expired = dict(data.get("expired") or {})
     expired[platform] = reason or "登录态已过期，请重新扫码登录"
     data["expired"] = expired

@@ -3,11 +3,13 @@
 import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone, timedelta
 
 from .. import config
+from ..auth import mark_expired
 from ..base import BaseScraper
 from ..config import get_cred
 
@@ -41,11 +43,23 @@ class ZhihuScraper(BaseScraper):
                    f"?t=general&q={q}&correction=1&offset={offset}&limit=20")
             try:
                 j = self._fetch(url, cookie)
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    config.log(f"[zhihu] offset={offset} HTTP {e.code}，登录态失效")
+                    mark_expired("zhihu", f"搜索接口返回 HTTP {e.code}")
+                    raise RuntimeError(
+                        "知乎登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）") from e
+                config.log(f"[zhihu] offset={offset} 失败: {e}")
+                break
             except Exception as e:  # noqa: BLE001
                 config.log(f"[zhihu] offset={offset} 失败: {e}")
                 break
             data = j.get("data") or []
             if not data:
+                if offset == 0:
+                    mark_expired("zhihu", "搜索接口返回空数据（登录态可能失效）")
+                    raise RuntimeError(
+                        "知乎登录态可能失效（接口返回空数据），已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
                 break
             for d in data:
                 if d.get("type") == "search_result":

@@ -2,13 +2,19 @@
 """微博采集器：Cookie + 主站接口，无签名（勿用 m.weibo.cn，会 -100）。"""
 import json
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
 
 from .. import config
+from ..auth import mark_expired
 from ..base import BaseScraper
 from ..config import get_cred
+
+
+class LoginExpired(RuntimeError):
+    """微博登录态失效（接口层识别出的确定信号）。"""
 
 
 class WeiboScraper(BaseScraper):
@@ -34,6 +40,11 @@ class WeiboScraper(BaseScraper):
         while len(records) < count and page <= 50:
             try:
                 j = self._search(keyword, page, cookie)
+            except LoginExpired as e:
+                config.log(f"[weibo] p{page} {e}")
+                mark_expired("weibo", str(e))
+                raise RuntimeError(
+                    "微博登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）") from e
             except Exception as e:  # noqa: BLE001
                 config.log(f"[weibo] p{page} 失败: {e}")
                 break
@@ -58,8 +69,22 @@ class WeiboScraper(BaseScraper):
         req = urllib.request.Request(url, headers={
             "User-Agent": config.UA, "Referer": "https://weibo.com/",
             "Cookie": cookie, "X-Requested-With": "XMLHttpRequest"})
-        with urllib.request.urlopen(req, timeout=25) as r:
-            return json.loads(r.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=25) as r:
+                body = r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise LoginExpired("搜索接口返回 HTTP %d" % e.code) from e
+            raise
+        if "Sina Visitor System" in body[:2000]:
+            raise LoginExpired("被跳转到新浪通行证验证页")
+        try:
+            j = json.loads(body)
+        except Exception as e:  # noqa: BLE001
+            raise LoginExpired("搜索接口返回非 JSON（登录态异常）") from e
+        if not j.get("ok"):
+            raise LoginExpired("搜索接口返回 ok=0")
+        return j
 
     def _parse(self, st):
         mid = st.get("mid") or st.get("idstr") or st.get("id")

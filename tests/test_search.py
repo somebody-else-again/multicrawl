@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """顶层 API：search 去重、search_report 报告与历史、search_all 容错。"""
+import pytest
+
 from multicrawl import (search, search_all, search_report, list_platforms,
                         list_methods)
 
@@ -94,7 +96,6 @@ def test_search_all_is_silent_compatible(env):
 
 
 def test_unknown_platform_raises():
-    import pytest
     with pytest.raises(ValueError):
         search("no-such-platform", "AI", 20)
 
@@ -123,3 +124,78 @@ def test_bilibili_from_meta_zero_extra_requests(env):
     assert r["danmaku_count"] == 3
     assert r["share_count"] is None and r["coin_count"] is None
     assert r["url"] == "https://www.bilibili.com/video/BV123"
+
+
+# ---------- 登录态失效：采集器识别后清除凭证 ----------
+
+def test_zhihu_401_marks_expired(env, monkeypatch):
+    """知乎搜索接口 401 → mark_expired + 抛「请重新扫码」错误。"""
+    from urllib.error import HTTPError
+    from multicrawl import config
+    from multicrawl.platforms import zhihu
+
+    config.save_credentials(config.Credentials(zhihu_cookie="z_c0=bad"))
+    s = zhihu.ZhihuScraper.__new__(zhihu.ZhihuScraper)
+
+    def boom(url, cookie):
+        raise HTTPError(url, 401, "Unauthorized", {}, None)
+
+    monkeypatch.setattr(s, "_fetch", boom)
+    with pytest.raises(RuntimeError, match="请重新扫码登录"):
+        s._search_api("AI", 20, credentials=config.load_credentials())
+    c = config.load_credentials()
+    assert c.zhihu_cookie == ""                      # 失效凭证已清除
+    assert c.expired.get("zhihu")                    # 且有失效标记
+
+
+def test_weibo_visitor_system_marks_expired(env, monkeypatch):
+    """微博返回 Sina Visitor System（通行证验证页）→ 清除凭证并抛错。"""
+    import pytest
+    from multicrawl import config
+    from multicrawl.platforms import weibo
+
+    config.save_credentials(config.Credentials(weibo_cookie="SUB=bad"))
+    s = weibo.WeiboScraper.__new__(weibo.WeiboScraper)
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"<html><title>Sina Visitor System</title></html>"
+
+    monkeypatch.setattr(weibo.urllib.request, "urlopen", lambda req, timeout: FakeResp())
+    with pytest.raises(RuntimeError, match="请重新扫码登录"):
+        s._search_api("AI", 20, credentials=config.load_credentials())
+    c = config.load_credentials()
+    assert c.weibo_cookie == ""
+    assert "weibo" in c.expired
+
+
+def test_weibo_non_json_marks_expired(env, monkeypatch):
+    """微博搜索返回非 JSON（登录态异常）→ 同样清除凭证。"""
+    import pytest
+    from multicrawl import config
+    from multicrawl.platforms import weibo
+
+    config.save_credentials(config.Credentials(weibo_cookie="SUB=bad"))
+    s = weibo.WeiboScraper.__new__(weibo.WeiboScraper)
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"not-json"
+
+    monkeypatch.setattr(weibo.urllib.request, "urlopen", lambda req, timeout: FakeResp())
+    with pytest.raises(RuntimeError, match="请重新扫码登录"):
+        s._search_api("AI", 20, credentials=config.load_credentials())
+    assert config.load_credentials().weibo_cookie == ""
+    assert "weibo" in config.load_credentials().expired

@@ -55,7 +55,15 @@ class DouyinScraper(BaseScraper):
                     "Referer": "https://www.douyin.com/search/" + urllib.parse.quote(keyword),
                     "Cookie": cookie, "msToken": ms_token,
                 }, timeout=30)
+                if r.status_code in (401, 403):
+                    if offset == 0:
+                        mark_expired("douyin", f"接口返回 HTTP {r.status_code}")
+                        raise RuntimeError(
+                            "抖音登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
+                    break
                 j = r.json()
+            except RuntimeError:
+                raise
             except Exception as e:  # noqa: BLE001
                 config.log(f"[douyin] offset={offset} 失败: {e}")
                 break

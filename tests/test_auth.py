@@ -165,7 +165,131 @@ def test_login_clears_expired_flag(env, monkeypatch):
     # 模拟 handler 返回 patch，验证 login() 合并 + 清 expired 逻辑
     config.save_credentials(config.Credentials(zhihu_cookie="", expired={"zhihu": "过期"}))
     monkeypatch.setitem(auth.LOGIN_HANDLERS, "zhihu", lambda: {"zhihu_cookie": "new"})
+    # 验证器走真实网络，离线测试里固定为成功
+    monkeypatch.setitem(auth.VALIDATE_AFTER_LOGIN, "zhihu", lambda patch: (True, ""))
     creds = auth.login("zhihu")
     assert creds.zhihu_cookie == "new"
     assert "zhihu" not in creds.expired
     assert auth.status()["zhihu"]["state"] == "ready"
+
+
+# ---------- login 前清理旧凭证 / profile 目录 ----------
+
+def test_clear_platform_removes_profile_dir(env):
+    # 抖音/快手用持久化 profile（config.BROWSER_PROFILE），旧 token 必须清掉
+    prof = config.BROWSER_PROFILE
+    os.makedirs(prof)
+    with open(os.path.join(prof, "Cookies"), "w", encoding="utf-8") as f:
+        f.write("old")
+    auth._clear_platform({"douyin_cookie": "d", "douyin_ms_token": "m"}, "douyin")
+    assert not os.path.exists(prof)
+    assert auth._clear_platform.__name__ == "_clear_platform"
+
+
+def test_clear_platform_kuaishou_profile_dirs(env):
+    # kuaishou 同时清 config.BROWSER_PROFILE 与凭证里记录的 kuaishou_profile_dir
+    prof = config.BROWSER_PROFILE
+    ks = os.path.join(env["tmp"], "ks")
+    for d in (prof, ks):
+        os.makedirs(d)
+        with open(os.path.join(d, "Cookies"), "w", encoding="utf-8") as f:
+            f.write("old")
+    auth._clear_platform({"kuaishou_profile_dir": ks}, "kuaishou")
+    assert not os.path.exists(prof) and not os.path.exists(ks)
+
+
+def test_login_clears_old_credentials_before_scan(env, monkeypatch):
+    # 扫码前必须清掉旧 cookie，否则 _wait_login 会把旧 token 误认成新登录态
+    os.makedirs(config.BROWSER_PROFILE, exist_ok=True)
+    config.save_credentials(config.Credentials(
+        douyin_cookie="old", douyin_ms_token="oldm",
+        kuaishou_profile_dir=config.BROWSER_PROFILE,
+        expired={"weibo": "微博之前就失效了"}))
+    seen = {}
+    monkeypatch.setitem(auth.LOGIN_HANDLERS, "douyin", lambda: {"douyin_cookie": "fresh"})
+    monkeypatch.setitem(auth.VALIDATE_AFTER_LOGIN, "douyin", lambda patch: (True, ""))
+
+    def fake_clear(data, platform):
+        seen["platform"] = platform
+        seen["old_douyin_cookie"] = data.get("douyin_cookie")   # 清理前旧 token 还在
+        data["douyin_cookie"] = ""                              # 模拟真实清空效果
+        data["douyin_ms_token"] = ""
+        data["kuaishou_profile_dir"] = ""
+    monkeypatch.setattr(auth, "_clear_platform", fake_clear)
+    creds = auth.login("douyin")
+    assert seen["platform"] == "douyin"
+    assert seen["old_douyin_cookie"] == "old"  # 证明清理发生在 handler 运行之前
+    assert creds.douyin_cookie == "fresh"      # 清理后 handler 的新 token 正常合入
+    assert "weibo" in config.load_credentials().expired  # 其他平台失效标记保留
+
+
+# ---------- 登录后有效性验证 ----------
+
+def test_login_validation_failure_raises_and_marks_expired(env, monkeypatch):
+    config.save_credentials(config.Credentials(zhihu_cookie=""))
+    monkeypatch.setitem(auth.LOGIN_HANDLERS, "zhihu", lambda: {"zhihu_cookie": "bad"})
+    monkeypatch.setitem(auth.VALIDATE_AFTER_LOGIN, "zhihu",
+                        lambda patch: (False, "登录态已失效（HTTP 401）"))
+    with pytest.raises(RuntimeError, match="登录态验证失败"):
+        auth.login("zhihu")
+    c = config.load_credentials()
+    # 失效的 token 不保留，且标记 expired，UI 显示「登录过期」而非「未登录」
+    assert c.zhihu_cookie == ""
+    assert c.expired == {"zhihu": "登录态已失效（HTTP 401）"}
+    assert auth.status()["zhihu"]["state"] == "expired"
+
+
+def test_login_validation_network_error_passes(env, monkeypatch):
+    # 验证器返回 None（网络故障）不判定失败，不因验证误伤登录流程
+    config.save_credentials(config.Credentials(zhihu_cookie=""))
+    monkeypatch.setitem(auth.LOGIN_HANDLERS, "zhihu", lambda: {"zhihu_cookie": "ok"})
+    monkeypatch.setitem(auth.VALIDATE_AFTER_LOGIN, "zhihu", lambda patch: None)
+    creds = auth.login("zhihu")
+    assert creds.zhihu_cookie == "ok"
+    assert auth.status()["zhihu"]["state"] == "ready"
+
+
+# ---------- 探测函数（urlopen 打桩，离线） ----------
+
+class _FakeResp:
+    def __init__(self, status, body):
+        self.status = status
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_zhihu_probe_valid(monkeypatch):
+    monkeypatch.setattr(auth.urllib.request, "urlopen",
+                        lambda req, timeout: _FakeResp(200, b'{"id": "abc123"}'))
+    assert auth._zhihu_probe("z_c0=xx") == (True, "")
+
+
+def test_zhihu_probe_401_expired(monkeypatch):
+    from urllib.error import HTTPError
+    monkeypatch.setattr(auth.urllib.request, "urlopen",
+                        lambda req, timeout: (_ for _ in ()).throw(
+                            HTTPError("https://www.zhihu.com", 401, "Unauthorized", {}, None)))
+    ok, reason = auth._zhihu_probe("bad")
+    assert ok is False and "HTTP 401" in reason
+
+
+def test_zhihu_probe_network_error_none(monkeypatch):
+    monkeypatch.setattr(auth.urllib.request, "urlopen",
+                        lambda req, timeout: (_ for _ in ()).throw(TimeoutError("slow")))
+    assert auth._zhihu_probe("bad") is None
+
+
+def test_weibo_probe_visitor_system(monkeypatch):
+    html = b"<html><title>Sina Visitor System</title></html>"
+    monkeypatch.setattr(auth.urllib.request, "urlopen",
+                        lambda req, timeout: _FakeResp(200, html))
+    ok, reason = auth._weibo_probe("SUB=x")
+    assert ok is False and "登录态" in reason

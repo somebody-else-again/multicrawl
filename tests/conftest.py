@@ -21,4 +21,5 @@ def env(monkeypatch):
     tmp = tempfile.mkdtemp(prefix="mc_test_")
     monkeypatch.setattr(config, "USER_DATA_DIR", tmp)
     monkeypatch.setattr(config, "CREDENTIALS_FILE", os.path.join(tmp, "credentials.json"))
+    monkeypatch.setattr(config, "BROWSER_PROFILE", os.path.join(tmp, "browser_profile"))
     yield {"tmp": tmp, "credentials": config.Credentials()}

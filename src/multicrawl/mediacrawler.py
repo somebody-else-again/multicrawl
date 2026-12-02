@@ -257,6 +257,10 @@ def search(platform, keyword, count=20, timeout=600, credentials=None):
         _stop_edge(edge_proc)
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "")[-4000:]
+        # MC 非零退出多为登录失败/失效（sys.exit 来自各平台 login 流程），
+        # 按平台标记失效，与主方式采集器行为一致。
+        from .auth import mark_expired
+        mark_expired(platform, f"MediaCrawler 运行失败（exit {proc.returncode}）")
         raise RuntimeError(f"MediaCrawler exited {proc.returncode}: {tail}")
 
     return _read_output(platform, mc, count, out_dir, out_platform)
