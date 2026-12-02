@@ -1,0 +1,28 @@
+# multicrawl 运行依赖（pip 安装）
+# 一键安装：pip install -r requirements.txt
+# 或按平台安装：pip install -e ".[douyin]" / ".[kuaishou]" / ".[xiaohongshu]" / ".[all]"
+#
+# 注意：Spider_XHS 与 MediaCrawler 是两个独立的 Git 仓库，不在本文件内：
+#   git clone https://github.com/cv-cat/Spider_XHS.git      # 小红书签名
+#   git clone https://github.com/NanmiCoder/MediaCrawler.git # 候选项
+# 安装 MediaCrawler 自身依赖：cd MediaCrawler && pip install -r requirements.txt
+
+# 扫码登录（全部平台的扫码登录都依赖 Playwright） + 快手
+playwright>=1.40
+# 抖音（f2 本地签名；httpx 为其传递依赖，显式列出便于理解）
+f2
+httpx
+# Excel 导出
+openpyxl>=3.0
+
+# 小红书（Spider_XHS 的 pip 依赖；Spider_XHS 本身需 git clone）
+PyExecJS
+requests
+curl_cffi
+loguru
+python-dotenv
+retry
+aiohttp
+opencv-python
+numpy
+qrcode

@@ -50,16 +50,20 @@ cd multicrawl
 
 ### 2. 安装依赖（按需）
 
-| 平台 | 依赖 | 说明 |
+| 平台 | pip 依赖 | 说明 |
 |---|---|---|
 | B站 / 知乎 / 微博 | 无 | Python 标准库，开箱即用 |
-| 抖音 | `pip install f2 httpx` | f2 本地签名 |
-| 快手 | `pip install playwright httpx` | 浏览器用本机 Edge |
-| 小红书 | Spider_XHS + node | 见下方 |
-| 导出 Excel | `pip install openpyxl` | `.xlsx` 保存 |
+| 抖音 | `f2`（含 `httpx`） | f2 本地签名 |
+| 快手 | `playwright` + `httpx` | 浏览器用本机 Edge |
+| 小红书 | Spider_XHS 的 pip 依赖（见 `requirements.txt`）+ node | 签名库需 git clone，见下方 |
+| 导出 Excel | `openpyxl` | `.csv` / `.xlsx` 保存 |
 
-> 一键安装全部 pip 依赖（不含 Spider_XHS / MediaCrawler 两个 git 仓库）：
-> `pip install -e ".[all]"`
+一键安装全部 pip 依赖（不含 Spider_XHS / MediaCrawler 两个 git 仓库），任选其一：
+
+```bash
+pip install -e ".[all]"            # 从源码安装并装全部依赖（推荐）
+pip install -r requirements.txt    # 只装依赖
+```
 
 小红书签名库 Spider_XHS（从 GitHub 克隆到项目同级目录）：
 
@@ -77,6 +81,15 @@ cd MediaCrawler && pip install -r requirements.txt
 ```
 
 > 也可用环境变量 `MEDIACRAWLER_DIR` 指定 MediaCrawler 目录。
+
+**若目标 Python 的 site-packages 不可写**（受管环境 / 沙箱），可把依赖装到自定义目录再引入：
+
+```bash
+pip install --target /path/to/multicrawl-deps -r requirements.txt
+export PYTHONPATH=/path/to/multicrawl-deps:$PYTHONPATH     # Windows: set PYTHONPATH=...
+```
+
+Harness 插件也可在 `cordis.patch.yml` 里用 `depsDir` 指该目录。
 
 ### 3. 使用
 

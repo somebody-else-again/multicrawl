@@ -61,6 +61,7 @@ class KuaishouScraper(BaseScraper):
                 "快手需要登录态：Credentials(kuaishou_profile_dir=...)（Playwright 持久化目录）"
                 "或 Credentials(kuaishou_cookie=...)；环境变量 MULTICRAWL_KUAISHOU_PROFILE / MULTICRAWL_KUAISHOU_COOKIE")
         headless = kwargs.get("headless", False)
+        config.ensure_playwright_node()
 
         records = []
         browser = None

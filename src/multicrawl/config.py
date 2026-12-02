@@ -159,3 +159,70 @@ def ensure_node():
             if shutil.which("node"):
                 return True
     return False
+
+
+def ensure_playwright_node():
+    """为 Playwright 选择一个「工作区外」的 node（DSH 沙箱兼容）。
+
+    沙箱会把工作区（如 C:\\code）下的可执行文件降为 Low Integrity；Playwright
+    自带的 node 若位于工作区内（例如依赖装在 C:\\code\\multicrawl-deps）会被降级，
+    导致 Chromium 无法在用户目录（Medium IL）创建 ProcessSingleton，报
+    "Lock file can not be created! Error code: 5"。
+
+    仅当 Playwright 默认 node 落在本仓库或 MULTICRAWL_DEPS_DIR 内时才替换，候选顺序：
+    MULTICRAWL_PLAYWRIGHT_NODE → PATH 中的 node → %ProgramFiles%\\nodejs\\node.exe；
+    命中后设置 PLAYWRIGHT_NODEJS_PATH。常规安装（node 在 site-packages 下）不做改动。
+    """
+    if os.environ.get("PLAYWRIGHT_NODEJS_PATH"):
+        return os.environ["PLAYWRIGHT_NODEJS_PATH"]
+    try:
+        from playwright._impl._driver import compute_driver_executable
+
+        default_node = compute_driver_executable()[0] or ""
+    except Exception:  # noqa: BLE001
+        return ""
+    if not default_node:
+        return ""
+    blocked = []
+    root = _repo_root()
+    if root:
+        blocked.append(root)
+    deps = os.environ.get("MULTICRAWL_DEPS_DIR") or ""
+    if deps:
+        blocked.append(os.path.abspath(deps))
+    if not blocked:
+        return ""
+
+    def _inside(path, base):
+        try:
+            return os.path.commonpath([os.path.abspath(path), base]) == base
+        except ValueError:
+            return False
+
+    if not any(_inside(default_node, base) for base in blocked):
+        return ""  # 默认 node 不在沙箱工作区，不会被降级，无需替换
+
+    candidates = []
+    env_bin = os.environ.get("MULTICRAWL_PLAYWRIGHT_NODE") or ""
+    if env_bin:
+        candidates.append(env_bin)
+    which = shutil.which("node")
+    if which:
+        candidates.append(which)
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+        if base:
+            candidates.append(os.path.join(base, "nodejs", "node.exe"))
+    seen = set()
+    for cand in candidates:
+        if not cand:
+            continue
+        path = os.path.abspath(cand)
+        key = path.lower()
+        if key in seen or not os.path.isfile(path):
+            continue
+        seen.add(key)
+        if any(_inside(path, base) for base in blocked):
+            continue  # 工作区内的 node 在沙箱下为 Low IL，不可用
+        os.environ["PLAYWRIGHT_NODEJS_PATH"] = path
+        return path
+    return ""

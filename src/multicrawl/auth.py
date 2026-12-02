@@ -145,6 +145,7 @@ def login(platform):
     if platform == "bilibili":
         log("B站无需登录，公开接口可直接采集。")
         return load_credentials()
+    config.ensure_playwright_node()
     handler = LOGIN_HANDLERS.get(platform)
     if handler is None:
         raise ValueError(f"不支持的平台 {platform!r}，可登录平台：{sorted(LOGIN_HANDLERS)}")

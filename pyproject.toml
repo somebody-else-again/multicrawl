@@ -21,11 +21,18 @@ dependencies = []
 Repository = "https://github.com/<你的用户名>/multicrawl"
 
 [project.optional-dependencies]
-browser = ["playwright>=1.40"]
+# 扫码登录（全部平台的扫码登录都依赖 Playwright）
+login = ["playwright>=1.40"]
+# 抖音：f2 本地签名（httpx 由 f2 传递依赖引入，这里显式列出便于理解）
 douyin = ["f2", "httpx"]
+# 快手：页面算签名 + httpx 直连
 kuaishou = ["playwright>=1.40", "httpx"]
+# 小红书：需先 git clone Spider_XHS，以下是它运行所需的 pip 依赖
+xiaohongshu = ["PyExecJS", "requests", "curl_cffi", "loguru", "python-dotenv", "retry", "aiohttp", "opencv-python", "numpy", "qrcode", "openpyxl"]
+# Excel 导出
 excel = ["openpyxl>=3.0"]
-all = ["f2", "httpx", "playwright>=1.40", "openpyxl>=3.0"]
+# 全部 pip 依赖（不含 Spider_XHS / MediaCrawler 两个 git 仓库）
+all = ["playwright>=1.40", "f2", "httpx", "openpyxl>=3.0", "PyExecJS", "requests", "curl_cffi", "loguru", "python-dotenv", "retry", "aiohttp", "opencv-python", "numpy", "qrcode"]
 
 [project.scripts]
 multicrawl = "multicrawl.cli:main"
