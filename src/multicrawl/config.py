@@ -69,7 +69,14 @@ class Credentials:
     # 快手二选一：Playwright 持久化登录态目录，或直接给 Cookie 串
     kuaishou_profile_dir: str = ""
     kuaishou_cookie: str = ""
+    # 登录态失效标记：{平台: 原因}。采集时确认登录态过期 → 清空凭证并记于此，
+    # 供 UI 显示「登录过期」而非「未登录」；重新扫码登录后自动清除。
+    expired: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)  # 预留扩展，当前未使用
+
+    def __post_init__(self):
+        if not isinstance(self.expired, dict):
+            self.expired = {}
 
     def to_dict(self):
         return asdict(self)

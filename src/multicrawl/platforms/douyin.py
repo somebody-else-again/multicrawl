@@ -5,6 +5,7 @@ import urllib.parse
 from datetime import datetime, timezone, timedelta
 
 from .. import config
+from ..auth import mark_expired
 from ..base import BaseScraper
 from ..config import get_cred
 
@@ -59,10 +60,23 @@ class DouyinScraper(BaseScraper):
                 config.log(f"[douyin] offset={offset} 失败: {e}")
                 break
             if j.get("status_code") != 0:
-                config.log(f"[douyin] status_code={j.get('status_code')} msg={j.get('status_msg')}")
+                code = j.get("status_code")
+                config.log(f"[douyin] status_code={code} msg={j.get('status_msg')}")
+                if offset == 0:
+                    mark_expired("douyin", f"接口返回 status_code={code}（{j.get('status_msg') or 'cookie 可能失效'}）")
+                    raise RuntimeError(
+                        "抖音登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
                 break
             data = j.get("data") or []
             if not data:
+                # 正常搜索至少返回若干条；首页即空通常是被风控/登录态失效
+                if offset == 0:
+                    nil_type = (j.get("search_nil_info") or {}).get("search_nil_type") or ""
+                    reason = (f"搜索返回空数据（{nil_type}）" if nil_type
+                              else "搜索返回空数据（cookie 可能失效）")
+                    mark_expired("douyin", reason)
+                    raise RuntimeError(
+                        "抖音登录态已过期或触发风控，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
                 break
             for item in data:
                 rec = self._parse(item)

@@ -12,6 +12,7 @@ import urllib.parse
 from datetime import datetime, timezone, timedelta
 
 from .. import config
+from ..auth import mark_expired
 from ..base import BaseScraper
 from ..config import get_cred
 
@@ -111,7 +112,12 @@ class KuaishouScraper(BaseScraper):
                         config.log(f"[kuaishou] pcursor={pcursor} 失败: {e}")
                         break
                     if j.get("result") != 1:
-                        config.log(f"[kuaishou] result={j.get('result')}，停止")
+                        code = j.get("result")
+                        config.log(f"[kuaishou] result={code}，停止")
+                        if pcursor == "1":
+                            mark_expired("kuaishou", f"接口返回 result={code}（未登录或登录态失效）")
+                            raise RuntimeError(
+                                "快手登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
                         break
                     feeds = j.get("feeds") or []
                     if not feeds:

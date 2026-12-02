@@ -139,6 +139,15 @@ LOGIN_HANDLERS = {
     "kuaishou": _login_kuaishou,
 }
 
+# 各平台的凭证字段（退出登录 / 登录态失效时清空）
+FIELD_MAP = {
+    "zhihu": ["zhihu_cookie"],
+    "weibo": ["weibo_cookie"],
+    "douyin": ["douyin_cookie", "douyin_ms_token"],
+    "xiaohongshu": ["xhs_cookie"],
+    "kuaishou": ["kuaishou_profile_dir", "kuaishou_cookie"],
+}
+
 
 def login(platform):
     """扫码登录指定平台，持久化登录态，返回更新后的 Credentials。"""
@@ -151,6 +160,9 @@ def login(platform):
         raise ValueError(f"不支持的平台 {platform!r}，可登录平台：{sorted(LOGIN_HANDLERS)}")
     patch = handler()
     creds = Credentials.from_dict({**load_credentials().to_dict(), **patch})
+    expired = dict(creds.expired or {})
+    expired.pop(platform, None)          # 登录成功：清除该平台的失效标记
+    creds.expired = expired
     save_credentials(creds)
     log(f"已保存 {platform} 登录态 -> {config.CREDENTIALS_FILE}")
     return creds
@@ -162,39 +174,70 @@ def logout(platform=None):
     :param platform: 平台 id；None 或 'all' 则清除全部
     :return: 更新后的 status()
     """
-    creds = load_credentials()
-    data = creds.to_dict()
-    field_map = {
-        "zhihu": ["zhihu_cookie"],
-        "weibo": ["weibo_cookie"],
-        "douyin": ["douyin_cookie", "douyin_ms_token"],
-        "xiaohongshu": ["xhs_cookie"],
-        "kuaishou": ["kuaishou_profile_dir", "kuaishou_cookie"],
-    }
+    data = load_credentials().to_dict()
+    expired = dict(data.get("expired") or {})
     if platform in (None, "all"):
-        for fields in field_map.values():
+        for fields in FIELD_MAP.values():
             for f in fields:
                 data[f] = ""
-    elif platform in field_map:
-        for f in field_map[platform]:
+        expired = {}
+    elif platform in FIELD_MAP:
+        for f in FIELD_MAP[platform]:
             data[f] = ""
+        expired.pop(platform, None)
     else:
-        raise ValueError(f"不支持的平台 {platform!r}，可退出平台：{sorted(field_map)}")
+        raise ValueError(f"不支持的平台 {platform!r}，可退出平台：{sorted(FIELD_MAP)}")
+    data["expired"] = expired
     save_credentials(Credentials.from_dict(data))
     log(f"已退出登录：{platform or '全部'}")
     return status()
 
 
+def mark_expired(platform, reason=""):
+    """记录登录态失效：清空该平台凭证并写入 expired 标记，返回最新 status()。
+
+    各平台采集时确认「cookie / token 已失效」后调用，UI 据此显示「登录过期」
+    而不是「未登录」，提示用户重新扫码。
+    """
+    if platform not in FIELD_MAP:
+        return status()
+    data = load_credentials().to_dict()
+    for f in FIELD_MAP[platform]:
+        data[f] = ""
+    expired = dict(data.get("expired") or {})
+    expired[platform] = reason or "登录态已过期，请重新扫码登录"
+    data["expired"] = expired
+    save_credentials(Credentials.from_dict(data))
+    log(f"[{platform}] 登录态失效，已清除凭证（{expired[platform]}）")
+    return status()
+
+
 def status():
-    """各平台登录态概览（供 UI/CLI 展示）。"""
+    """各平台登录态概览（供 UI/CLI 展示）。
+
+    每项：``need_login``（是否必须登录）、``ready``（凭证是否齐全，兼容旧 UI）、
+    ``state``（``ready`` | ``expired`` | ``need_login``）、``detail``（说明/失效原因）。
+    """
     c = load_credentials()
+    expired = dict(c.expired or {})
     ks_ready = bool(c.kuaishou_cookie) or bool(
         c.kuaishou_profile_dir and os.path.isdir(c.kuaishou_profile_dir))
+
+    def item(platform, ready):
+        reason = expired.get(platform) or ""
+        if reason:
+            return {"need_login": True, "ready": False, "state": "expired",
+                    "detail": reason}
+        if ready:
+            return {"need_login": True, "ready": True, "state": "ready", "detail": ""}
+        return {"need_login": True, "ready": False, "state": "need_login", "detail": ""}
+
     return {
-        "bilibili": {"need_login": False, "ready": True, "detail": "公开接口，无需登录"},
-        "zhihu": {"need_login": True, "ready": bool(c.zhihu_cookie)},
-        "weibo": {"need_login": True, "ready": bool(c.weibo_cookie)},
-        "douyin": {"need_login": True, "ready": bool(c.douyin_cookie)},
-        "xiaohongshu": {"need_login": True, "ready": bool(c.xhs_cookie)},
-        "kuaishou": {"need_login": True, "ready": ks_ready},
+        "bilibili": {"need_login": False, "ready": True, "state": "ready",
+                     "detail": "公开接口，无需登录"},
+        "zhihu": item("zhihu", bool(c.zhihu_cookie)),
+        "weibo": item("weibo", bool(c.weibo_cookie)),
+        "douyin": item("douyin", bool(c.douyin_cookie)),
+        "xiaohongshu": item("xiaohongshu", bool(c.xhs_cookie)),
+        "kuaishou": item("kuaishou", ks_ready),
     }

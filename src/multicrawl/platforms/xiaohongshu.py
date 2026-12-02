@@ -4,6 +4,7 @@ import sys
 from datetime import datetime, timezone, timedelta
 
 from .. import config
+from ..auth import mark_expired
 from ..base import BaseScraper
 from ..config import get_cred
 
@@ -56,15 +57,25 @@ class XiaohongshuScraper(BaseScraper):
             raise RuntimeError(f"Spider_XHS search_some_note 签名不匹配（{sig}）：{e}") from e
         except Exception as e:  # noqa: BLE001
             msg = str(e)
-            if any(w in msg for w in ("没有权限", "权限访问", "登录", "cookie", "Cookie", "session", "已过期", "失效", "过期")):
-                raise RuntimeError("小红书登录态失效或未登录，请重新扫码登录（UI 面板点「扫码登录」）") from e
+            if self._is_expired(msg):
+                mark_expired("xiaohongshu", f"搜索失败：{msg[:80]}")
+                raise RuntimeError(
+                    "小红书登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）") from e
             raise RuntimeError(f"小红书搜索失败: {msg}") from e
         if not success:
             msg = str(msg)
-            if any(w in msg for w in ("没有权限", "权限访问", "登录", "cookie", "Cookie", "session", "已过期", "失效", "过期")):
-                raise RuntimeError("小红书登录态失效或未登录，请重新扫码登录（UI 面板点「扫码登录」）")
+            if self._is_expired(msg):
+                mark_expired("xiaohongshu", f"搜索失败：{msg[:80]}")
+                raise RuntimeError(
+                    "小红书登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
             raise RuntimeError(f"小红书搜索失败: {msg}")
         return [self._parse(n) for n in (notes or []) if n]
+
+    @staticmethod
+    def _is_expired(msg):
+        """判断 Spider_XHS 返回的错误是否为登录态失效。"""
+        return any(w in msg for w in ("没有权限", "权限访问", "登录", "cookie", "Cookie",
+                                      "session", "已过期", "失效", "过期"))
 
     def _parse(self, data):
         card = data.get("note_card") or {}
