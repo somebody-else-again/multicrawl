@@ -23,8 +23,11 @@ def _cookie_header(cookies):
     return "; ".join(f"{c['name']}={c['value']}" for c in cookies)
 
 
-def _wait_login(ctx, url, names, timeout=240, interval=2):
-    """轮询等待登录态 cookie 出现，返回 cookies 或 None（超时）。"""
+def _wait_login(ctx, url, names, timeout=240, interval=2, page=None,
+                every=None, every_label=""):
+    """轮询等待登录态 cookie 出现，返回 cookies 或 None（超时）。
+    every: 每轮可选回调（如页面状态日志/截图）。
+    """
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -33,6 +36,11 @@ def _wait_login(ctx, url, names, timeout=240, interval=2):
             cookies = []
         if any(c.get("name") in names for c in cookies):
             return cookies
+        if every is not None:
+            try:
+                every(page, cookies, every_label)
+            except Exception:
+                pass
         time.sleep(interval)
     return None
 
@@ -61,20 +69,45 @@ def _wait_login2(ctx, url, names, page=None, js=None, timeout=240, interval=2):
 
 def _ensure_login_dialog(page):
     """主动点击「登录」按钮弹出二维码（抖音/快手首页不会自动弹登录框，
-    参考 MediaCrawler 的 popup_login_dialog/login_by_qrcode）。"""
-    for selector in (
-            "text=登录",
-            "xpath=//p[text()='登录']",
-            "xpath=//span[text()='登录']",
-            "xpath=//div[@id='login-panel-new']"):
+    参考 MediaCrawler 的 popup_login_dialog/login_by_qrcode）。
+
+    实测：快手的 Playwright 点击会被页面空 div 拦截（subtree intercepts
+    pointer events），此时退化为 JS 直派发 el.click()（取最后一个可见的
+    精确文本「登录」元素，通常是外层可点容器）。
+    """
+    # 1) 先关掉首页引导弹窗（如快手的「精彩推荐更懂你」），避免遮挡
+    for text in ("知道了", "我知道了"):
+        try:
+            el = page.locator(f"text={text}").first
+            if el.count() > 0 and el.is_visible():
+                el.click(timeout=1500)
+                time.sleep(1)
+                break
+        except Exception:
+            continue
+    # 2) 正常点击「登录」
+    for selector in ("xpath=//p[text()='登录']", "xpath=//span[text()='登录']", "text=登录"):
         try:
             el = page.locator(selector).first
             if el.count() > 0 and el.is_visible():
                 el.click(timeout=2000)
                 time.sleep(1)
-                break
+                return
         except Exception:
-            continue
+            break
+    # 3) JS 直派发（绕过拦截 div）
+    try:
+        page.evaluate(
+            "() => {"
+            "  const cands = [...document.querySelectorAll('p,button,span,div')]"
+            "    .filter(e => e.textContent.trim() === '登录' && e.offsetParent !== null);"
+            "  if (!cands.length) return false;"
+            "  cands[cands.length - 1].click();"
+            "  return true;"
+            "}")
+        time.sleep(1)
+    except Exception:
+        pass
 
 
 def _login_zhihu():
@@ -127,14 +160,43 @@ def _login_douyin():
             page = ctx.new_page()
             page.goto("https://www.douyin.com/", wait_until="domcontentloaded")
             log("请在浏览器中扫码登录抖音……")
+            page.wait_for_timeout(4000)
             _ensure_login_dialog(page)
+            for text in ("知道了", "我知道了"):
+                try:
+                    el = page.locator(f"text={text}").first
+                    if el.count() > 0 and el.is_visible():
+                        el.click(timeout=1500)
+                        time.sleep(1)
+                except Exception:
+                    continue
             # 登录成功标志（MediaCrawler 判据）：localStorage HasUserLogin=="1" 或 cookie sessionid
             cookies = _wait_login2(
                 ctx, "https://www.douyin.com", {"sessionid"},
                 page=page, js="() => localStorage.getItem('HasUserLogin') === '1'",
                 timeout=300)
             if cookies:
-                ms_token = page.evaluate("localStorage.getItem('xmst') || ''")
+                # 扫码成功后页面会跳转，page.evaluate 可能撞上导航抛
+                # "Execution context was destroyed"；先试 evaluate，失败则从
+                # storage_state（不经过页面执行上下文）读 localStorage。
+                ms_token = ""
+                try:
+                    ms_token = page.evaluate("localStorage.getItem('xmst') || ''")
+                except Exception:
+                    pass
+                if not ms_token:
+                    try:
+                        st = ctx.storage_state()
+                        for origin in st.get("origins") or []:
+                            if "douyin" in origin.get("origin", ""):
+                                for item in origin.get("localStorage") or []:
+                                    if item.get("name") == "xmst":
+                                        ms_token = item.get("value") or ""
+                                        break
+                                if ms_token:
+                                    break
+                    except Exception:
+                        pass
         finally:
             ctx.close()
     if not cookies:
@@ -173,16 +235,44 @@ def _login_kuaishou():
             page = ctx.new_page()
             page.goto("https://www.kuaishou.com/?isHome=1", wait_until="domcontentloaded")
             log("请在浏览器中扫码登录快手……")
+            # 等首页完全渲染 + 延迟出现的引导弹窗（「精彩推荐更懂你」）先弹出
+            page.wait_for_timeout(4000)
             _ensure_login_dialog(page)
-            # 新网页版登录态标志是 passToken（userId 可能是匿名/游客态也会出现的 cookie）
-            cookies = _wait_login(ctx, "https://www.kuaishou.com", {"passToken", "userId"}, timeout=300)
-            if cookies and not any(c.get("name") == "passToken" for c in cookies):
-                # 只有 userId 没有 passToken：再等 passToken 出现（userId 可能是游客态）
-                cookies = _wait_login(ctx, "https://www.kuaishou.com", {"passToken"}, timeout=60)
+            # 点登录后可能又弹引导弹窗，再关一次，避免盖住二维码
+            for text in ("知道了", "我知道了"):
+                try:
+                    el = page.locator(f"text={text}").first
+                    if el.count() > 0 and el.is_visible():
+                        el.click(timeout=1500)
+                        time.sleep(1)
+                except Exception:
+                    continue
+            # 诊断：每 10 秒记录 cookie 名单 + 截图（登录调试用，稳定后可关）
+            seen = set()
+
+            def _diag(_page, _cookies, label):
+                names = [c.get("name") for c in _cookies]
+                new = [n for n in names if n not in seen]
+                if new:
+                    seen.update(new)
+                    log(f"[{label}] 新 cookie: {new}；当前 {len(names)} 个")
+                try:
+                    _page.screenshot(path=os.path.join(
+                        config.USER_DATA_DIR, "ks_login_wait.png"))
+                except Exception:
+                    pass
+
+            # 新网页版登录态标志（实测 2026-12）：扫码成功后出现
+            # userId + kuaishou.server.webday7_st/_ph（未登录只有 8 个匿名
+            # cookie，无 userId）。旧版 passToken 已不再出现，勿再等它。
+            cookies = _wait_login(ctx, "https://www.kuaishou.com",
+                                  {"kuaishou.server.webday7_st", "userId"},
+                                  timeout=300, interval=5, page=page,
+                                  every=_diag, every_label="kuaishou")
         finally:
             ctx.close()
-    if not cookies or not any(c.get("name") == "passToken" for c in cookies):
-        raise RuntimeError("快手扫码登录超时（未检测到 passToken 登录态）")
+    if not cookies:
+        raise RuntimeError("快手扫码登录超时（未检测到登录态 cookie）")
     return {"kuaishou_profile_dir": profile,
             "kuaishou_cookie": _cookie_header(cookies)}
 
