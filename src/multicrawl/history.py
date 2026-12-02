@@ -132,6 +132,9 @@ def export_batch(batch_id, formats):
         raise ValueError(f"批次 {batch_id} 没有可导出的记录")
     from . import default_save_path
     keyword = batch.get("keyword") or "关键词"
+    bad = [e for e in (formats or ()) if e not in ("csv", "xlsx")]
+    if bad:
+        raise ValueError(f"不支持的导出格式 {bad!r}，可选 'csv' / 'xlsx'")
     # 文件名复用批次时间戳，便于与历史对照
     ts = None
     try:
