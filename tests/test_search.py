@@ -199,3 +199,61 @@ def test_weibo_non_json_marks_expired(env, monkeypatch):
         s._search_api("AI", 20, credentials=config.load_credentials())
     assert config.load_credentials().weibo_cookie == ""
     assert "weibo" in config.load_credentials().expired
+
+
+# ---------- 小红书：账号风控与登录态失效分开处理 ----------
+
+def test_xhs_restricted_keeps_credentials(env, monkeypatch):
+    """小红书「没有权限访问」= 账号风控 → 保留凭证，不清除、不标记失效。"""
+    from multicrawl import config
+    from multicrawl.platforms import xiaohongshu
+
+    config.save_credentials(config.Credentials(xhs_cookie="web_session=ok"))
+    s = xiaohongshu.XiaohongshuScraper.__new__(xiaohongshu.XiaohongshuScraper)
+
+    class FakeApi:
+        def __init__(self, auth):
+            pass
+
+        def search_some_note(self, keyword, count, *args, **kwargs):
+            return False, "您当前登录的账号没有权限访问", None
+
+    class FakeAuth:
+        @classmethod
+        def from_cookie(cls, cookie):
+            return object()
+
+    monkeypatch.setattr(s, "_import_spider", lambda: (FakeApi, FakeAuth))
+    with pytest.raises(RuntimeError, match="风控"):
+        s._search_xhs("AI", 20, credentials=config.load_credentials())
+    c = config.load_credentials()
+    assert c.xhs_cookie == "web_session=ok"   # 凭证保留
+    assert "xiaohongshu" not in c.expired     # 不标记失效
+
+
+def test_xhs_expired_message_still_marks(env, monkeypatch):
+    """小红书「登录状态已过期」等文案 → 仍走失效分支，清凭证。"""
+    from multicrawl import config
+    from multicrawl.platforms import xiaohongshu
+
+    config.save_credentials(config.Credentials(xhs_cookie="web_session=bad"))
+    s = xiaohongshu.XiaohongshuScraper.__new__(xiaohongshu.XiaohongshuScraper)
+
+    class FakeApi:
+        def __init__(self, auth):
+            pass
+
+        def search_some_note(self, keyword, count, *args, **kwargs):
+            return False, "登录状态已过期，请重新登录", None
+
+    class FakeAuth:
+        @classmethod
+        def from_cookie(cls, cookie):
+            return object()
+
+    monkeypatch.setattr(s, "_import_spider", lambda: (FakeApi, FakeAuth))
+    with pytest.raises(RuntimeError, match="请重新扫码登录"):
+        s._search_xhs("AI", 20, credentials=config.load_credentials())
+    c = config.load_credentials()
+    assert c.xhs_cookie == ""                 # 凭证清除
+    assert "xiaohongshu" in c.expired         # 有失效标记

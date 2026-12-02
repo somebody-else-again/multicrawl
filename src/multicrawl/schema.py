@@ -26,6 +26,21 @@ NUM_COLS = ["play_count", "like_count", "comment_count", "share_count",
             "coin_count", "favorite_count", "danmaku_count", "duration_sec"]
 
 
+def clean_text(s):
+    """清洗孤立 surrogate（平台接口偶尔返回截断 emoji 如 \\udcaf）。
+
+    这种字符串无法用 UTF-8 编码（JSON 输出/写文件都会炸）；只对坏字符串
+    做清洗，正常字符串原样返回。
+    """
+    if not isinstance(s, str):
+        return s
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return s.encode("utf-8", "ignore").decode("utf-8", "ignore")
+
+
 def normalize_record(rec, platform, keyword):
     """把平台返回的原始 dict 裁剪/补齐为 BASE_FIELDS，数值列转 int。"""
     out = {}
@@ -34,6 +49,8 @@ def normalize_record(rec, platform, keyword):
     out["platform"] = rec.get("platform") or platform
     out["keyword"] = rec.get("keyword") or keyword
     out["data_source"] = rec.get("data_source") or "real"
+    for f in ("title", "author", "url", "keyword", "publish_time"):
+        out[f] = clean_text(out.get(f))
     for c in NUM_COLS:
         v = out.get(c)
         if v is None or v == "":

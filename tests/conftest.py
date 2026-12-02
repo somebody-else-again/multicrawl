@@ -22,4 +22,6 @@ def env(monkeypatch):
     monkeypatch.setattr(config, "USER_DATA_DIR", tmp)
     monkeypatch.setattr(config, "CREDENTIALS_FILE", os.path.join(tmp, "credentials.json"))
     monkeypatch.setattr(config, "BROWSER_PROFILE", os.path.join(tmp, "browser_profile"))
+    monkeypatch.setattr(config, "DOUYIN_PROFILE", os.path.join(tmp, "douyin_profile"))
+    monkeypatch.setattr(config, "KUAISHOU_PROFILE", os.path.join(tmp, "kuaishou_profile"))
     yield {"tmp": tmp, "credentials": config.Credentials()}

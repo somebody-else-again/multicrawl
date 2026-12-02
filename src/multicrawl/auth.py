@@ -75,7 +75,7 @@ def _login_weibo():
 
 def _login_douyin():
     from playwright.sync_api import sync_playwright
-    profile = config.BROWSER_PROFILE
+    profile = config.DOUYIN_PROFILE
     os.makedirs(profile, exist_ok=True)
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
@@ -117,7 +117,7 @@ def _login_xiaohongshu():
 
 def _login_kuaishou():
     from playwright.sync_api import sync_playwright
-    profile = config.BROWSER_PROFILE
+    profile = config.KUAISHOU_PROFILE
     os.makedirs(profile, exist_ok=True)
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
@@ -128,12 +128,17 @@ def _login_kuaishou():
             page = ctx.new_page()
             page.goto("https://www.kuaishou.com/?isHome=1", wait_until="domcontentloaded")
             log("请在浏览器中扫码登录快手……")
-            cookies = _wait_login(ctx, "https://www.kuaishou.com", {"userId"})
+            # 新网页版登录态标志是 passToken（userId 可能是匿名/游客态也会出现的 cookie）
+            cookies = _wait_login(ctx, "https://www.kuaishou.com", {"passToken", "userId"}, timeout=300)
+            if cookies and not any(c.get("name") == "passToken" for c in cookies):
+                # 只有 userId 没有 passToken：再等 passToken 出现（userId 可能是游客态）
+                cookies = _wait_login(ctx, "https://www.kuaishou.com", {"passToken"}, timeout=60)
         finally:
             ctx.close()
-    if not cookies:
-        raise RuntimeError("快手扫码登录超时（未检测到登录态 userId）")
-    return {"kuaishou_profile_dir": profile}
+    if not cookies or not any(c.get("name") == "passToken" for c in cookies):
+        raise RuntimeError("快手扫码登录超时（未检测到 passToken 登录态）")
+    return {"kuaishou_profile_dir": profile,
+            "kuaishou_cookie": _cookie_header(cookies)}
 
 
 LOGIN_HANDLERS = {
@@ -202,7 +207,12 @@ def _weibo_probe(cookie):
 
 
 def _douyin_probe(cookie):
-    """抖音登录态验证：登录接口 /passport/web/user/login 返回 data 即有效。"""
+    """抖音登录态验证：登录接口 /passport/web/user/login 返回 data 即有效。
+
+    注意：风控账号即使 cookie 有效，该接口也可能无 data（或返回验证提示）。
+    因此「无 data」不判失效（返回 True 放行），只在接口明确返回 401/403 时判失效，
+    避免把刚扫好的有效凭证误清除。
+    """
     req = urllib.request.Request(
         "https://www.douyin.com/passport/web/user/login/",
         headers={"User-Agent": config.UA, "Referer": "https://www.douyin.com/",
@@ -214,7 +224,8 @@ def _douyin_probe(cookie):
             data = json.loads(r.read().decode("utf-8", "replace"))
             if data.get("data"):
                 return True, ""
-            return False, "登录接口无用户信息（未登录）"
+            # 风控/未返回用户信息：不误杀（sessionid 已出现即视为登录完成）
+            return True, ""
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return False, "登录态已失效（HTTP %d）" % e.code
@@ -253,19 +264,22 @@ VALIDATE_AFTER_LOGIN = {
     "weibo": lambda patch: _weibo_probe(patch.get("weibo_cookie", "")),
     "douyin": lambda patch: _douyin_probe(patch.get("douyin_cookie", "")),
     "xiaohongshu": lambda patch: _xhs_probe(patch.get("xhs_cookie", "")),
-    "kuaishou": lambda patch: (True, ""),  # 登录页面等待逻辑已确认登录态，不做额外探测
+    # 快手：登录页等待 passToken 出现即确认登录态，不做额外探测
+    "kuaishou": lambda patch: (True, ""),
 }
 
 
 def _profile_dirs_for(data, platform):
-    """该平台登录用的持久化浏览器 profile 目录集合。"""
+    """该平台登录用的持久化浏览器 profile 目录集合（抖音/快手已分拆为独立目录）。"""
     dirs = set()
     if platform == "douyin":
-        dirs.add(config.BROWSER_PROFILE)
+        dirs.add(config.DOUYIN_PROFILE)
     elif platform == "kuaishou":
-        dirs.add(config.BROWSER_PROFILE)
+        dirs.add(config.KUAISHOU_PROFILE)
         if data.get("kuaishou_profile_dir"):
             dirs.add(data["kuaishou_profile_dir"])
+    # 历史遗留的共享目录：两个平台都不再用它，但清理时顺手移除（旧版本曾写在这里）
+    dirs.add(config.BROWSER_PROFILE)
     return dirs
 
 
@@ -292,8 +306,6 @@ def _clear_platform(data, platform):
     _remove_profiles(data, platform)
     for f in FIELD_MAP.get(platform, []):
         data[f] = ""
-    if platform in ("douyin", "kuaishou"):
-        data["kuaishou_profile_dir"] = ""
 
 
 def login(platform):

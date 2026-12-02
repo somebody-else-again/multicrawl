@@ -176,19 +176,18 @@ def test_login_clears_expired_flag(env, monkeypatch):
 # ---------- login 前清理旧凭证 / profile 目录 ----------
 
 def test_clear_platform_removes_profile_dir(env):
-    # 抖音/快手用持久化 profile（config.BROWSER_PROFILE），旧 token 必须清掉
-    prof = config.BROWSER_PROFILE
+    # 抖音用独立 profile（config.DOUYIN_PROFILE），旧 token 必须清掉
+    prof = config.DOUYIN_PROFILE
     os.makedirs(prof)
     with open(os.path.join(prof, "Cookies"), "w", encoding="utf-8") as f:
         f.write("old")
     auth._clear_platform({"douyin_cookie": "d", "douyin_ms_token": "m"}, "douyin")
     assert not os.path.exists(prof)
-    assert auth._clear_platform.__name__ == "_clear_platform"
 
 
 def test_clear_platform_kuaishou_profile_dirs(env):
-    # kuaishou 同时清 config.BROWSER_PROFILE 与凭证里记录的 kuaishou_profile_dir
-    prof = config.BROWSER_PROFILE
+    # kuaishou 清独立 profile 与凭证里记录的 kuaishou_profile_dir
+    prof = config.KUAISHOU_PROFILE
     ks = os.path.join(env["tmp"], "ks")
     for d in (prof, ks):
         os.makedirs(d)
@@ -198,12 +197,22 @@ def test_clear_platform_kuaishou_profile_dirs(env):
     assert not os.path.exists(prof) and not os.path.exists(ks)
 
 
+def test_clear_platform_does_not_touch_other_profile(env):
+    # 抖音/快手 profile 已分拆：清抖音不能动快手 profile
+    for d in (config.DOUYIN_PROFILE, config.KUAISHOU_PROFILE):
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "Cookies"), "w", encoding="utf-8") as f:
+            f.write("old")
+    auth._clear_platform({"douyin_cookie": "d"}, "douyin")
+    assert not os.path.exists(config.DOUYIN_PROFILE)          # 抖音 profile 删除
+    assert os.path.exists(config.KUAISHOU_PROFILE)            # 快手 profile 保留
+
+
 def test_login_clears_old_credentials_before_scan(env, monkeypatch):
     # 扫码前必须清掉旧 cookie，否则 _wait_login 会把旧 token 误认成新登录态
-    os.makedirs(config.BROWSER_PROFILE, exist_ok=True)
+    os.makedirs(config.DOUYIN_PROFILE, exist_ok=True)
     config.save_credentials(config.Credentials(
         douyin_cookie="old", douyin_ms_token="oldm",
-        kuaishou_profile_dir=config.BROWSER_PROFILE,
         expired={"weibo": "微博之前就失效了"}))
     seen = {}
     monkeypatch.setitem(auth.LOGIN_HANDLERS, "douyin", lambda: {"douyin_cookie": "fresh"})
@@ -214,7 +223,6 @@ def test_login_clears_old_credentials_before_scan(env, monkeypatch):
         seen["old_douyin_cookie"] = data.get("douyin_cookie")   # 清理前旧 token 还在
         data["douyin_cookie"] = ""                              # 模拟真实清空效果
         data["douyin_ms_token"] = ""
-        data["kuaishou_profile_dir"] = ""
     monkeypatch.setattr(auth, "_clear_platform", fake_clear)
     creds = auth.login("douyin")
     assert seen["platform"] == "douyin"

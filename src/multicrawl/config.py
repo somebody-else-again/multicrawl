@@ -34,7 +34,10 @@ DATA_DIR = os.path.join(ROOT, "data")
 # 用户数据目录：登录态 + 凭证（使用者自己扫码产生，可删除）
 USER_DATA_DIR = os.path.join(os.path.expanduser("~"), ".multicrawl")
 CREDENTIALS_FILE = os.path.join(USER_DATA_DIR, "credentials.json")
-BROWSER_PROFILE = os.path.join(USER_DATA_DIR, "browser_profile")   # 抖音/快手持久化登录态
+# 抖音/快手各自独立的持久化登录态目录（旧版曾共用 browser_profile，互删登录态的教训）
+BROWSER_PROFILE = os.path.join(USER_DATA_DIR, "browser_profile")   # 历史共享目录，仅作兼容保留
+DOUYIN_PROFILE = os.path.join(USER_DATA_DIR, "douyin_profile")
+KUAISHOU_PROFILE = os.path.join(USER_DATA_DIR, "kuaishou_profile")
 
 # 小红书签名库 Spider_XHS：从 GitHub 获取（git clone），不写死本地路径。
 # 查找顺序：环境变量 SPIDER_XHS_DIR → 项目同级 Spider_XHS 目录（git clone 默认落点）。

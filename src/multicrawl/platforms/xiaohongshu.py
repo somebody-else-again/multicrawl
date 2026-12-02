@@ -57,6 +57,11 @@ class XiaohongshuScraper(BaseScraper):
             raise RuntimeError(f"Spider_XHS search_some_note 签名不匹配（{sig}）：{e}") from e
         except Exception as e:  # noqa: BLE001
             msg = str(e)
+            if self._is_account_restricted(msg):
+                # 账号风控 ≠ 登录态失效：凭证保留，提示用户去网页端完成人机验证
+                raise RuntimeError(
+                    "小红书账号触发风控（无搜索权限），登录态已保留。"
+                    "请打开 xiaohongshu.com 网页完成人机验证后重试") from e
             if self._is_expired(msg):
                 mark_expired("xiaohongshu", f"搜索失败：{msg[:80]}")
                 raise RuntimeError(
@@ -64,6 +69,11 @@ class XiaohongshuScraper(BaseScraper):
             raise RuntimeError(f"小红书搜索失败: {msg}") from e
         if not success:
             msg = str(msg)
+            if self._is_account_restricted(msg):
+                # 账号风控：保留凭证，仅提示
+                raise RuntimeError(
+                    "小红书账号触发风控（无搜索权限），登录态已保留。"
+                    "请打开 xiaohongshu.com 网页完成人机验证后重试")
             if self._is_expired(msg):
                 mark_expired("xiaohongshu", f"搜索失败：{msg[:80]}")
                 raise RuntimeError(
@@ -72,9 +82,14 @@ class XiaohongshuScraper(BaseScraper):
         return [self._parse(n) for n in (notes or []) if n]
 
     @staticmethod
+    def _is_account_restricted(msg):
+        """账号风控（无搜索权限）——不是登录态失效，不能清凭证。"""
+        return any(w in msg for w in ("没有权限", "权限访问"))
+
+    @staticmethod
     def _is_expired(msg):
-        """判断 Spider_XHS 返回的错误是否为登录态失效。"""
-        return any(w in msg for w in ("没有权限", "权限访问", "登录", "cookie", "Cookie",
+        """判断 Spider_XHS 返回的错误是否为登录态失效（cookie 过期/无效）。"""
+        return any(w in msg for w in ("登录", "cookie", "Cookie",
                                       "session", "已过期", "失效", "过期"))
 
     def _parse(self, data):

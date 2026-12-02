@@ -60,7 +60,13 @@ def record_history(keyword, platform, count, method, records, report, saved=None
     }
     try:
         with open(batch_file, "w", encoding="utf-8") as f:
-            json.dump(batch, f, ensure_ascii=False)
+            try:
+                json.dump(batch, f, ensure_ascii=False)
+            except UnicodeEncodeError:
+                # 个别字段含孤立 surrogate（如管道 stdin 解码错位），退回 ASCII 转义
+                f.seek(0)
+                f.truncate()
+                json.dump(batch, f, ensure_ascii=True)
     except OSError as e:
         config.log(f"[history] 批次文件写入失败（历史索引仍会记录）: {e}")
         batch_file = ""

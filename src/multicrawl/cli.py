@@ -22,8 +22,32 @@ from .auth import login, status, logout
 from .history import list_history, load_batch, export_batch
 
 
+def _force_utf8_stdio():
+    """CLI 的 JSON 行协议固定 UTF-8。
+
+    Windows 上管道 stdin/stdout 的默认编码是系统 locale（中文系统为 GBK，
+    stdin 还会带 surrogateescape）：宿主插件以 UTF-8 写入请求行时，GBK
+    解码会产生孤儿 surrogate（如 \\udcaf），随后 json.dumps 编码失败；
+    stdout 用 GBK 输出则插件按 UTF-8 读取时乱码。这里显式固定 UTF-8，
+    与插件的 Node 端（utf8 解码）对齐，行为不再依赖调用方环境。
+    """
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
+_force_utf8_stdio()
+
+
 def emit(obj):
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    try:
+        out = json.dumps(obj, ensure_ascii=False)
+    except UnicodeEncodeError:
+        # 兜底：个别字段含孤立 surrogate（平台接口返回的截断 emoji），编码失败则剔除坏字符
+        out = json.dumps(obj, ensure_ascii=True)
+    sys.stdout.write(out + "\n")
     sys.stdout.flush()
 
 
