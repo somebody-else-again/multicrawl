@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """shared fixtures：统一测试环境（临时用户目录 + 测试凭证对象）。"""
+import os
 import sys
+import tempfile
 
 sys.path.insert(0, r"C:\code\multicrawl\src")
 
@@ -14,8 +16,6 @@ def env(monkeypatch):
     config.CREDENTIALS_FILE 是模块加载时算出的常量，必须与 USER_DATA_DIR
     一起 patch，否则 save/load_credentials 会读写真实凭证文件。
     """
-    import os
-    import tempfile
     from multicrawl import config
 
     tmp = tempfile.mkdtemp(prefix="mc_test_")
