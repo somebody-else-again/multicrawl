@@ -8,7 +8,7 @@ from multicrawl.base import BaseScraper
 
 EXPECTED = {
     "bilibili": "api", "zhihu": "api", "weibo": "api",
-    "douyin": "f2", "xiaohongshu": "xhs", "kuaishou": "direct",
+    "douyin": "direct", "xiaohongshu": "xhs", "kuaishou": "direct",
 }
 
 

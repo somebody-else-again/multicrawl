@@ -154,9 +154,16 @@ def test_status_kuaishou_cookie_or_dir(env):
     config.save_credentials(config.Credentials(kuaishou_cookie="k"))
     assert auth.status()["kuaishou"]["state"] == "ready"
     d = os.path.join(env["tmp"], "profile")
-    os.makedirs(d)
+    os.makedirs(os.path.join(d, "Default", "Network"))
+    with open(os.path.join(d, "Default", "Network", "Cookies"), "w") as f:
+        f.write("sqlite")
     config.save_credentials(config.Credentials(kuaishou_profile_dir=d))
     assert auth.status()["kuaishou"]["state"] == "ready"
+    # 空目录不算登录（旧版只看目录存在，手动建过空目录就会误显示 ready）
+    empty = os.path.join(env["tmp"], "empty_profile")
+    os.makedirs(empty)
+    config.save_credentials(config.Credentials(kuaishou_profile_dir=empty))
+    assert auth.status()["kuaishou"]["state"] == "need_login"
     config.save_credentials(config.Credentials(kuaishou_profile_dir=os.path.join(env["tmp"], "nope")))
     assert auth.status()["kuaishou"]["state"] == "need_login"
 

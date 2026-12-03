@@ -54,7 +54,7 @@ def emit(obj):
 def check_health():
     """检查环境依赖是否就绪（供 UI 显示与诊断）。"""
     out = {"python": sys.version.split()[0]}
-    for name in ("playwright", "f2", "httpx", "openpyxl"):
+    for name in ("playwright", "curl_cffi", "httpx", "openpyxl"):
         try:
             __import__(name)
             out[name] = "ok"

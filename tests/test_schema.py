@@ -52,6 +52,17 @@ def test_normalize_bad_number_becomes_none():
     assert out["like_count"] is None
 
 
+def test_normalize_non_dict_returns_none():
+    """平台解析器对缺字段条目返回 None 时，normalize_record 不能炸（返回 None 由调用方过滤）。"""
+    assert schema.normalize_record(None, "test", "kw") is None
+    assert schema.normalize_record("not-a-dict", "test", "kw") is None
+
+
+def test_normalize_strips_lone_surrogates():
+    out = schema.normalize_record(_raw({"title": "ab\udcafcd"}), "test", "kw")
+    assert out["title"] == "abcd"
+
+
 def test_dedup_by_url_keeps_order():
     recs = [{"url": "u1", "title": "a"}, {"url": "u2", "title": "b"},
             {"url": "u1", "title": "a-dup"}, {"url": "u3", "title": "c"}]

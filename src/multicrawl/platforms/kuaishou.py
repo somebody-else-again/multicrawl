@@ -115,9 +115,17 @@ class KuaishouScraper(BaseScraper):
                         code = j.get("result")
                         config.log(f"[kuaishou] result={code}，停止")
                         if pcursor == "1":
-                            mark_expired("kuaishou", f"接口返回 result={code}（未登录或登录态失效）")
+                            # result≠1 没有公开的「登录失效」枚举：未登录、风控、
+                            # 参数/签名错误都会走到这里。不能一律清凭证——只有响应里
+                            # 明确带「登录」类文案（如「用户未登录」）才按失效处理。
+                            desc = str(j.get("error_msg") or j.get("result_msg") or j.get("message") or "")
+                            if any(w in desc for w in ("未登录", "登录", "login", "Login")):
+                                mark_expired("kuaishou", f"接口返回 result={code}（{desc[:40]}）")
+                                raise RuntimeError(
+                                    "快手登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
                             raise RuntimeError(
-                                "快手登录态已过期，已清除凭证，请重新扫码登录（UI 面板点「扫码登录」）")
+                                f"快手接口返回 result={code}（{desc[:60] or '未登录、风控或签名异常'}），"
+                                "登录态已保留。请稍后重试；若持续失败请重新扫码登录")
                         break
                     feeds = j.get("feeds") or []
                     if not feeds:

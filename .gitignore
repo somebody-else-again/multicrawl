@@ -9,3 +9,43 @@ venv/
 .vscode/
 *.log
 .DS_Store
+
+# ==== 凭证与隐私（严禁提交） ====
+# 登录态与凭证：真实 cookie / token 只存于用户目录 ~/.multicrawl/，绝不可入库
+credentials.json
+cookies.json
+cookies.txt
+*.cookies
+.multicrawl/
+browser_profile/
+douyin_profile/
+kuaishou_profile/
+mc_cdp_profile/
+
+# 环境变量（可能含 API key / token）
+.env
+.env.*
+!.env.example
+
+# 令牌 / 私钥 / 证书（如误放入）
+*.token
+token.txt
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_rsa.pub
+
+# ==== 本地依赖仓库（体积大，非本项目代码） ====
+multicrawl-deps/
+Spider_XHS/
+MediaCrawler/
+
+# ==== 临时 / 测试产物 ====
+_tmp/
+_wheels/
+_cli_test*
+.pytest_cache/
+.python-version

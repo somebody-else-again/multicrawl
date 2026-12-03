@@ -66,6 +66,12 @@ def record_history(keyword, platform, count, method, records, report, saved=None
                 # 个别字段含孤立 surrogate（如管道 stdin 解码错位），退回 ASCII 转义
                 f.seek(0)
                 f.truncate()
+                # ensure_ascii=True 也会对 surrogate 报错（Python 3.12：surrogates not allowed），
+                # 先把记录里的坏字符串清掉再落盘
+                from .schema import clean_text
+                batch["records"] = [
+                    {k: clean_text(v) for k, v in r.items()} for r in batch.get("records", [])
+                ]
                 json.dump(batch, f, ensure_ascii=True)
     except OSError as e:
         config.log(f"[history] 批次文件写入失败（历史索引仍会记录）: {e}")
@@ -112,8 +118,8 @@ def list_history(limit=50):
 
 def load_batch(batch_id):
     """加载一个批次（含 records）。不存在或损坏返回 None。"""
-    if not batch_id or any(c in batch_id for c in "/\\.."):
-        return None  # 防路径穿越
+    if not batch_id or any(c in batch_id for c in "/\\:.") or ".." in batch_id:
+        return None  # 防路径穿越（含盘符冒号、任意点号）
     batch_file = os.path.join(_batches_dir(), batch_id + ".json")
     if not os.path.exists(batch_file):
         return None

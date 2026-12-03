@@ -59,13 +59,17 @@ def save_records(records, path):
     """
     path = str(path)
     lower = path.lower()
+    # 导出前清一遍孤立 surrogate：search() 路径已在 normalize_record 清过，但调用方
+    # 传入自构 dict / 历史批次时可能仍带坏字符，utf-8 编码会直接炸
+    ct = schema.clean_text
+    rows = [{k: ct(r.get(k, "")) for k in COLUMNS} for r in records]
     if lower.endswith(".csv"):
         import csv
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=COLUMNS)
             writer.writeheader()
-            for r in records:
-                writer.writerow({k: r.get(k, "") for k in COLUMNS})
+            for r in rows:
+                writer.writerow(r)
     elif lower.endswith(".xlsx"):
         from openpyxl import Workbook
         from openpyxl.utils import get_column_letter
@@ -73,7 +77,7 @@ def save_records(records, path):
         ws = wb.active
         ws.title = "采集数据"
         ws.append(COLUMNS)
-        for r in records:
+        for r in rows:
             ws.append([r.get(k) for k in COLUMNS])
         ws.freeze_panes = "A2"
         for idx, col in enumerate(COLUMNS, start=1):
@@ -122,6 +126,8 @@ def search(platform, keyword, count=20, credentials=None, **kwargs):
     out = []
     for rec in raw:
         rec = schema.normalize_record(rec, platform, keyword)
+        if rec is None:
+            continue
         rec = enrich(rec)
         out.append({k: rec.get(k) for k in schema.COLUMNS})
     return schema.dedup(out)

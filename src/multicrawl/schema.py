@@ -42,7 +42,13 @@ def clean_text(s):
 
 
 def normalize_record(rec, platform, keyword):
-    """把平台返回的原始 dict 裁剪/补齐为 BASE_FIELDS，数值列转 int。"""
+    """把平台返回的原始 dict 裁剪/补齐为 BASE_FIELDS，数值列转 int。
+
+    平台解析器可能因条目缺字段返回 None；这里直接跳过（返回 None），
+    由调用方过滤，避免整批搜索因一条脏数据炸掉。
+    """
+    if not isinstance(rec, dict):
+        return None
     out = {}
     for f in BASE_FIELDS:
         out[f] = rec.get(f)

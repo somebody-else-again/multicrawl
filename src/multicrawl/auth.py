@@ -24,9 +24,11 @@ def _cookie_header(cookies):
 
 
 def _wait_login(ctx, url, names, timeout=240, interval=2, page=None,
-                every=None, every_label=""):
+                every=None, every_label="", require_all=False):
     """轮询等待登录态 cookie 出现，返回 cookies 或 None（超时）。
     every: 每轮可选回调（如页面状态日志/截图）。
+    require_all: True 时要求 names 里**所有** cookie 都出现才算登录（快手用：
+    userId + webday7_st 双 cookie），默认任一出现即算。
     """
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -34,7 +36,9 @@ def _wait_login(ctx, url, names, timeout=240, interval=2, page=None,
             cookies = ctx.cookies(url)
         except Exception:
             cookies = []
-        if any(c.get("name") in names for c in cookies):
+        present = {c.get("name") for c in cookies}
+        hit = names <= present if require_all else bool(names & present)
+        if hit:
             return cookies
         if every is not None:
             try:
@@ -110,15 +114,29 @@ def _ensure_login_dialog(page):
         pass
 
 
+def _goto_or_raise(page, url, label):
+    """打开登录页。导航失败单独报错，不与「扫码超时」混淆。"""
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    except Exception as e:  # 导航失败：网络/DNS/证书，不是用户没扫码
+        raise RuntimeError(f"{label}登录页打开失败（{type(e).__name__}: {str(e)[:120]}），请检查网络后重试") from e
+
+
+def _open_login_page(browser, url, label):
+    """新建非持久 context 并打开登录页，返回 (ctx, page)。"""
+    ctx = browser.new_context(user_agent=config.UA, viewport=VIEWPORT)
+    page = ctx.new_page()
+    _goto_or_raise(page, url, label)
+    return ctx, page
+
+
 def _login_zhihu():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=config.BROWSER_CHANNEL, headless=False, args=ARGS)
         cookies = None
         try:
-            ctx = browser.new_context(user_agent=config.UA, viewport=VIEWPORT)
-            page = ctx.new_page()
-            page.goto("https://www.zhihu.com/signin", wait_until="domcontentloaded")
+            ctx, page = _open_login_page(browser, "https://www.zhihu.com/signin", "知乎")
             log("请在浏览器中扫码登录知乎……")
             cookies = _wait_login(ctx, "https://www.zhihu.com", {"z_c0"})
         finally:
@@ -134,9 +152,7 @@ def _login_weibo():
         browser = p.chromium.launch(channel=config.BROWSER_CHANNEL, headless=False, args=ARGS)
         cookies = None
         try:
-            ctx = browser.new_context(user_agent=config.UA, viewport=VIEWPORT)
-            page = ctx.new_page()
-            page.goto("https://weibo.com/login.php", wait_until="domcontentloaded")
+            ctx, page = _open_login_page(browser, "https://weibo.com/login.php", "微博")
             log("请在浏览器中扫码登录微博……")
             cookies = _wait_login(ctx, "https://weibo.com", {"SUB"})
         finally:
@@ -158,7 +174,7 @@ def _login_douyin():
         ms_token = ""
         try:
             page = ctx.new_page()
-            page.goto("https://www.douyin.com/", wait_until="domcontentloaded")
+            _goto_or_raise(page, "https://www.douyin.com/", "抖音")
             log("请在浏览器中扫码登录抖音……")
             page.wait_for_timeout(4000)
             _ensure_login_dialog(page)
@@ -210,9 +226,7 @@ def _login_xiaohongshu():
         browser = p.chromium.launch(channel=config.BROWSER_CHANNEL, headless=False, args=ARGS)
         cookies = None
         try:
-            ctx = browser.new_context(user_agent=config.UA, viewport=VIEWPORT)
-            page = ctx.new_page()
-            page.goto("https://www.xiaohongshu.com/explore", wait_until="domcontentloaded")
+            ctx, page = _open_login_page(browser, "https://www.xiaohongshu.com/explore", "小红书")
             log("请在浏览器中扫码登录小红书……")
             cookies = _wait_login(ctx, "https://www.xiaohongshu.com", {"web_session"})
         finally:
@@ -233,7 +247,7 @@ def _login_kuaishou():
         cookies = None
         try:
             page = ctx.new_page()
-            page.goto("https://www.kuaishou.com/?isHome=1", wait_until="domcontentloaded")
+            _goto_or_raise(page, "https://www.kuaishou.com/?isHome=1", "快手")
             log("请在浏览器中扫码登录快手……")
             # 等首页完全渲染 + 延迟出现的引导弹窗（「精彩推荐更懂你」）先弹出
             page.wait_for_timeout(4000)
@@ -268,7 +282,8 @@ def _login_kuaishou():
             cookies = _wait_login(ctx, "https://www.kuaishou.com",
                                   {"kuaishou.server.webday7_st", "userId"},
                                   timeout=300, interval=5, page=page,
-                                  every=_diag, every_label="kuaishou")
+                                  every=_diag, every_label="kuaishou",
+                                  require_all=True)
         finally:
             ctx.close()
     if not cookies:
@@ -308,9 +323,11 @@ def _zhihu_probe(cookie):
             data = json.loads(r.read().decode("utf-8", "replace"))
             return (True, "") if data.get("id") else (False, f"返回体无登录信息：{str(data)[:100]}")
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            return False, "登录态已失效（HTTP %d）" % e.code
-        return None  # 其他状态码：网络/风控，不判定失效
+        if e.code == 401:
+            return False, "登录态已失效（HTTP 401）"
+        # 403 在知乎多为 x-zse-96 签名/风控拦截（无浏览器指纹的 urllib 请求常见），
+        # 不是登录失效；按「无法验证」处理，避免误清有效凭证
+        return None
     except Exception:
         return None
 
@@ -345,9 +362,16 @@ def _weibo_probe(cookie):
 def _douyin_probe(cookie):
     """抖音登录态验证：登录接口 /passport/web/user/login 返回 data 即有效。
 
-    注意：风控账号即使 cookie 有效，该接口也可能无 data（或返回验证提示）。
-    因此「无 data」不判失效（返回 True 放行），只在接口明确返回 401/403 时判失效，
-    避免把刚扫好的有效凭证误清除。
+    判定三态：
+    - data 非空            → (True, "")   有效
+    - data 为空且无错误码 → (False, ...)  失效：该接口对**未登录** cookie 固定返回
+      ``{"data": {}, ...}`` 或空，不是风控表现；原先这里一律放行，让验证形同虚设，
+      错扫/过期的 cookie 也会被保存。
+    - HTTP 401/403        → (False, ...)  失效
+    - 其他网络异常        → None          不判定（不误伤登录流程）
+
+    风控账号在这个接口通常仍有 data（只是搜索接口会返回 verify_*），所以把
+    「无 data」判为失效不会误伤风控账号。
     """
     req = urllib.request.Request(
         "https://www.douyin.com/passport/web/user/login/",
@@ -360,8 +384,10 @@ def _douyin_probe(cookie):
             data = json.loads(r.read().decode("utf-8", "replace"))
             if data.get("data"):
                 return True, ""
-            # 风控/未返回用户信息：不误杀（sessionid 已出现即视为登录完成）
-            return True, ""
+            # 未登录 cookie：接口返回 200 但 data 为空（可能带 error_code）
+            err = data.get("error_code") or data.get("status_code") or ""
+            desc = data.get("description") or data.get("status_msg") or ""
+            return False, f"登录接口未返回用户信息（error_code={err} {desc}）".strip()
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return False, "登录态已失效（HTTP %d）" % e.code
@@ -388,6 +414,16 @@ def _xhs_probe(cookie):
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return False, "登录态已失效（HTTP %d）" % e.code
+        # 实测未登录时网关直接 500（body: "create invoker failed, service: jarvis-gateway-default"），
+        # 不是登录失效也不是网络故障——按「无法验证」放行会让错扫/漏扫的 cookie 被保存。
+        # 但 502/503/504 这类上游故障也是 5xx，不能一并判失效，所以只认 500 且 body 像网关拒绝。
+        if e.code == 500:
+            body = ""
+            try:
+                body = e.read().decode("utf-8", "replace")[:120]
+            except Exception:
+                pass
+            return False, f"selfinfo 返回 HTTP 500（{body or '网关异常，通常为未登录'}）"
         return None
     except Exception:
         return None
@@ -400,7 +436,8 @@ VALIDATE_AFTER_LOGIN = {
     "weibo": lambda patch: _weibo_probe(patch.get("weibo_cookie", "")),
     "douyin": lambda patch: _douyin_probe(patch.get("douyin_cookie", "")),
     "xiaohongshu": lambda patch: _xhs_probe(patch.get("xhs_cookie", "")),
-    # 快手：登录页等待 passToken 出现即确认登录态，不做额外探测
+    # 快手：登录页以 userId + kuaishou.server.webday7_st 双 cookie 出现为判据，
+    # 持久 profile 也可复用，不再做额外接口探测
     "kuaishou": lambda patch: (True, ""),
 }
 
@@ -419,20 +456,47 @@ def _profile_dirs_for(data, platform):
     return dirs
 
 
+def _profile_has_cookies(profile_dir):
+    """持久 profile 里是否存在浏览器 Cookies 库（Chromium 系在 Default/Network/Cookies，
+    旧版在 Default/Cookies）。只看文件是否存在且非空，不解析内容。"""
+    if not profile_dir or not os.path.isdir(profile_dir):
+        return False
+    for rel in (os.path.join("Default", "Network", "Cookies"),
+                os.path.join("Default", "Cookies")):
+        p = os.path.join(profile_dir, rel)
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _remove_profiles(data, platform):
-    """删除平台的持久化浏览器 profile（里面的旧 token 会污染下次登录检测）。"""
+    """删除平台的持久化浏览器 profile（里面的旧 token 会污染下次登录检测）。
+
+    返回 {profile_dir: 残留相对路径列表}。浏览器没关/文件只读时单个文件删不掉，
+    rmtree 也会跳过——若残留的是 Cookies 文件，下次登录页仍会带出旧账号，
+    所以要把残留打出来让用户知道先关浏览器。
+    """
+    leftovers = {}
     for profile_dir in _profile_dirs_for(data, platform):
-        if profile_dir and os.path.isdir(profile_dir):
-            for root, _dirs, files in os.walk(profile_dir):
-                for fn in files:
-                    try:
-                        os.remove(os.path.join(root, fn))
-                    except OSError:
-                        pass
-            try:
-                shutil.rmtree(profile_dir, ignore_errors=True)
-            except Exception:
-                pass
+        if not profile_dir or not os.path.isdir(profile_dir):
+            continue
+        for root, _dirs, files in os.walk(profile_dir):
+            for fn in files:
+                try:
+                    os.remove(os.path.join(root, fn))
+                except OSError:
+                    pass
+        shutil.rmtree(profile_dir, ignore_errors=True)
+        if os.path.isdir(profile_dir):
+            remain = [os.path.relpath(os.path.join(r, f), profile_dir)
+                      for r, _d, fs in os.walk(profile_dir) for f in fs]
+            leftovers[profile_dir] = remain
+            log(f"[{platform}] profile 未删干净（{len(remain)} 个文件残留，"
+                f"可能有浏览器窗口未关闭）：{profile_dir}")
+    return leftovers
 
 
 def _clear_platform(data, platform):
@@ -448,8 +512,12 @@ def login(platform):
     """扫码登录指定平台，持久化登录态，返回更新后的 Credentials。
 
     登录前清空该平台旧登录态（旧 cookie 会让登录页自动带出失效账号，
-    扫码检测可能误读旧 token）；登录后用平台接口验证有效性，验证失败
-    则回滚（不保存、不破坏已有凭证）。
+    扫码检测可能误读旧 token）；登录后用平台接口验证有效性。
+
+    失败时的凭证处理：
+    - 扫码超时 / 用户关窗 / handler 异常：**不动磁盘**（旧凭证与 expired 标记原样
+      保留，状态不变），只把已删掉的 profile 目录视为已清理；
+    - 验证失败：不保存刚扫到的无效 token，标记 expired 让 UI 显示「登录过期」。
     """
     if platform == "bilibili":
         log("B站无需登录，公开接口可直接采集。")
@@ -463,9 +531,16 @@ def login(platform):
     expired = dict(data.get("expired") or {})
     expired.pop(platform, None)           # 只清当前平台的失效标记，其他平台不受影响
     data["expired"] = expired
-    save_credentials(Credentials.from_dict(data))
-    patch = handler()
-    creds = Credentials.from_dict({**load_credentials().to_dict(), **patch})
+    # 注意：这里不再提前 save。旧实现先落盘清空状态再弹扫码窗口，用户中途关窗
+    # 就会把旧凭证和 expired 标记一起丢掉（状态从 ready/expired 变成 need_login）。
+    try:
+        patch = handler()
+    except Exception:
+        # 扫码未完成：磁盘上的旧凭证/标记保持原样；只有 profile 目录已被删，
+        # 若旧登录态依赖它（快手/抖音持久 profile），状态会自然变成 need_login。
+        log(f"[{platform}] 扫码登录未完成，保留原有登录态记录")
+        raise
+    creds = Credentials.from_dict({**data, **patch})
     expired = dict(creds.expired or {})
     expired.pop(platform, None)          # 登录成功：清除该平台的失效标记
     creds.expired = expired
@@ -499,11 +574,13 @@ def logout(platform=None):
     """
     data = load_credentials().to_dict()
     if platform in (None, "all"):
+        # 先删 profile 再清字段：_remove_profiles 依赖 data 里的 kuaishou_profile_dir，
+        # 先清字段会让自定义 profile 目录逃过清理
+        for p in FIELD_MAP:
+            _remove_profiles(data, p)
         for fields in FIELD_MAP.values():
             for f in fields:
                 data[f] = ""
-        for p in FIELD_MAP:
-            _remove_profiles(data, p)
         expired = {}
     elif platform in FIELD_MAP:
         _clear_platform(data, platform)
@@ -544,8 +621,11 @@ def status():
     """
     c = load_credentials()
     expired = dict(c.expired or {})
-    ks_ready = bool(c.kuaishou_cookie) or bool(
-        c.kuaishou_profile_dir and os.path.isdir(c.kuaishou_profile_dir))
+    # 快手 ready：有 cookie，或持久 profile 目录里确实有 Cookies 库（空目录不算——
+    # 用户手动建过空目录、或上次 profile 没删干净，都不能当作已登录）
+    ks_ready = bool(c.kuaishou_cookie)
+    if not ks_ready and c.kuaishou_profile_dir and os.path.isdir(c.kuaishou_profile_dir):
+        ks_ready = _profile_has_cookies(c.kuaishou_profile_dir)
 
     def item(platform, ready):
         reason = expired.get(platform) or ""

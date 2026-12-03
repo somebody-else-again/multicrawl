@@ -5,6 +5,9 @@
 
 主题无关 —— 搜「AI」「美食」「旅行」或任何你想研究的话题都可以。
 
+> **用 Python 代码调用本库？** 读 [PYTHON_API.md](PYTHON_API.md)（完整 API、平台/方式表、登录态管理、错误语义、环境变量）。
+> **让 DSH Agent 调用？** 已附带 skill：[skills/multicrawl/SKILL.md](skills/multicrawl/SKILL.md)，复制到 `~/.dsh/skills/multicrawl/` 即可被加载。
+
 ## 特性
 
 - **6 平台统一接口**：`search(platform, keyword, count)`，关键词由你输入，不写死
@@ -14,7 +17,7 @@
 - **一键保存 CSV / Excel**：`save_records()` 导出 `.csv` 或 `.xlsx`
 - **逐平台采集报告**：`search_report()` 返回每平台成功/失败明细，不再静默吞掉失败
 - **搜索历史 + 事后导出**：每次搜索自动存档，之后随时回看并补导出 CSV / Excel
-- **环境自检**：`health` 命令报告 Python / playwright / f2 / httpx 依赖是否就绪
+- **环境自检**：`health` 命令报告 Python / playwright / curl_cffi / httpx 依赖是否就绪
 - **零依赖起步**：B站 / 知乎 / 微博 只用 Python 标准库，开箱即用
 
 ## 各平台方式总览
@@ -26,7 +29,7 @@
 | B站 | `api` 公开API | 1 · 纯HTTP | `mediacrawler` |
 | 知乎 | `api` Cookie+搜索接口 | 1 · 纯HTTP | `mediacrawler` |
 | 微博 | `api` Cookie+主站接口 | 1 · 纯HTTP | `mediacrawler` |
-| 抖音 | `f2` f2本地签名 | 2 · 本地签名 | `mediacrawler` |
+| 抖音 | `direct` 直连搜索接口 | 1 · 纯HTTP | `mediacrawler` |
 | 小红书 | `xhs` Spider_XHS签名 | 2 · 本地签名 | `mediacrawler` |
 | 快手 | `direct` 页面算签名直连 | 3 · 页面签名+直连 | `mediacrawler` |
 
@@ -47,7 +50,7 @@ cd multicrawl
 > 点击下载 ".whl" 文件
 > 然后运行
 > ```bash
-> pip install "multicrawl.whl" #你下载的.whl文件地址
+> pip install .\multicrawl-0.1.0-py3-none-any.whl   # 换成你下载的 .whl 文件的实际路径
 > ```
 
 ### 2. 安装依赖（按需）
@@ -55,7 +58,7 @@ cd multicrawl
 | 平台 | pip 依赖 | 说明 |
 |---|---|---|
 | B站 / 知乎 / 微博 | 无 | Python 标准库，开箱即用 |
-| 抖音 | `f2`（含 `httpx`） | f2 本地签名 |
+| 抖音 | `curl_cffi` | 直连搜索接口（跳过签名） |
 | 快手 | `playwright` + `httpx` | 浏览器用本机 Edge |
 | 小红书 | Spider_XHS 的 pip 依赖（见 `requirements.txt`）+ node | 签名库需 git clone，见下方 |
 | 导出 Excel | `openpyxl` | `.csv` / `.xlsx` 保存 |
@@ -135,8 +138,8 @@ save_records(records, "result.xlsx")
 ## 运行测试
 
 ```bash
-pip install pytest          # 仅测试需要；本机已装可跳过
-python -m pytest tests -q   # 25 项：schema / 去重 / 报告 / 历史 / 登录态过期
+pip install pytest          # 或 pip install -e ".[test]"；本机已装可跳过
+python -m pytest tests -q   # 155 项：schema / 去重 / 推断 / 报告 / 历史 / 六平台登录态与风控分流 / CLI / MediaCrawler 离线
 ```
 
 测试全程不联网、不触碰真实登录态：凭证与历史都会重定向到临时目录，

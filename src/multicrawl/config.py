@@ -12,7 +12,7 @@
 | weibo      | 扫码           | weibo_cookie                  |
 | douyin     | 扫码           | douyin_cookie + douyin_ms_token |
 | xiaohongshu| 扫码           | xhs_cookie                    |
-| kuaishou   | 扫码           | kuaishou_profile_dir          |
+| kuaishou   | 扫码           | kuaishou_profile_dir + kuaishou_cookie |
 """
 import json
 import os
@@ -113,19 +113,30 @@ def log(msg):
 
 def save_credentials(creds):
     """把凭证保存到用户目录（扫码登录成功后调用）。"""
-    os.makedirs(USER_DATA_DIR, mode=0o700, exist_ok=True)
-    try:
-        os.chmod(USER_DATA_DIR, 0o700)  # 已存在目录也收紧（Windows 上忽略失败）
-    except OSError:
-        pass
+    _ensure_user_dir()
     data = creds.to_dict() if isinstance(creds, Credentials) else creds
     with open(CREDENTIALS_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    try:
-        os.chmod(CREDENTIALS_FILE, 0o600)  # 收紧权限（Windows 上语义不同，忽略失败）
-    except OSError:
-        pass
     return CREDENTIALS_FILE
+
+
+def _ensure_user_dir():
+    """建用户数据目录并尽量收紧权限。
+
+    Windows 上不能用 ``os.makedirs(mode=0o700)``：Python 会把 0o700 翻译成
+    「仅 owner/SYSTEM/Administrators」的受保护 DACL 并丢弃继承 ACE。在低完整性
+    沙箱令牌（DSH workspace-write、AppContainer、受限服务账号）下，这会把沙箱
+    自己的写权限挤掉——目录建成却写不进凭证文件，登录直接报 PermissionError。
+    做法：先按默认 mode 建目录（继承父 ACL），再对**已存在**目录做 chmod 收紧；
+    chmod 在 Windows 上只影响只读位、不重写 DACL，失败则忽略。POSIX 上 chmod
+    仍真实生效，安全语义不变。
+    """
+    os.makedirs(USER_DATA_DIR, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(USER_DATA_DIR, 0o700)
+        except OSError:
+            pass
 
 
 def load_credentials():

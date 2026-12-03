@@ -9,8 +9,8 @@
 
 # 扫码登录（全部平台的扫码登录都依赖 Playwright） + 快手
 playwright>=1.40
-# 抖音（f2 本地签名；httpx 为其传递依赖，显式列出便于理解）
-f2
+# 抖音（直连搜索接口，跳过 a_bogus 签名，靠 curl_cffi 的 Chrome TLS 指纹）
+curl_cffi
 httpx
 # Excel 导出
 openpyxl>=3.0

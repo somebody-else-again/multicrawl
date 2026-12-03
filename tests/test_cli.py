@@ -22,7 +22,7 @@ def test_health_all_deps_missing(monkeypatch):
     real_import = builtins.__import__
 
     def fake_import(name, *a, **kw):
-        if name in ("playwright", "f2", "httpx", "openpyxl"):
+        if name in ("playwright", "curl_cffi", "httpx", "openpyxl"):
             raise ImportError(f"simulated missing {name}")
         return real_import(name, *a, **kw)
 
@@ -31,7 +31,7 @@ def test_health_all_deps_missing(monkeypatch):
     assert resp["ok"] is True
     h = resp["health"]
     assert h["playwright"] == "missing"
-    assert h["f2"] == "missing"
+    assert h["curl_cffi"] == "missing"
     assert h["httpx"] == "missing"
     assert h["openpyxl"] == "missing"
     assert "python" in h

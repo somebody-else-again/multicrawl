@@ -59,9 +59,28 @@ def test_load_batch_rejects_traversal():
     assert history.load_batch("..") is None
     assert history.load_batch("") is None
     assert history.load_batch("no_such_batch_1234") is None
+    # 盘符冒号 / 任意点号 / 绝对路径也拦（batch_id 本身只应是 YYYYmmdd_HHMMSS_hex4）
+    assert history.load_batch("C:evil") is None
+    assert history.load_batch("a.b") is None
+    assert history.load_batch("/etc/passwd") is None
 
 
-def test_export_batch_csv_xlsx(env):
+def test_record_history_strips_lone_surrogate(env):
+    """含孤立 surrogate 的记录要能落盘并回读（修复前 ensure_ascii 回退仍炸）。"""
+    rec = _sample_record()
+    rec["title"] = "ab\udcafcd"
+    bid = history.record_history("kw", ["test"], 1, None, [rec], {"test": {"ok": True, "count": 1, "error": ""}})
+    batch = history.load_batch(bid)
+    assert batch is not None
+    assert batch["records"][0]["title"] == "abcd"
+
+
+def test_export_batch_csv_xlsx(env, monkeypatch):
+    """export_batch 走 default_save_path（默认落 ~/Documents，沙箱不可写），把 ~
+    重定向到测试目录后再验证。"""
+    import multicrawl
+    monkeypatch.setattr(multicrawl.os.path, "expanduser",
+                        lambda p: env["tmp"] if p == "~" else os.path.join(env["tmp"], p[2:]))
     records = [_sample_record(), _sample_record("https://example.com/v/2")]
     bid = history.record_history("测试词", ["test"], 2, None, records,
                                  {"test": {"ok": True, "count": 2, "error": ""}})
@@ -70,29 +89,29 @@ def test_export_batch_csv_xlsx(env):
     for p in paths:
         assert os.path.exists(p)
         assert "测试词" in p
-    # csv 内容含表头与两行数据（utf-8-sig 带 BOM）
     with open(paths[0], encoding="utf-8-sig") as f:
         text = f.read()
     assert text.splitlines()[0].startswith("platform")
     assert len(text.splitlines()) == 3
-    # 导出路径与批次时间戳相关（文件名含 14 位时间戳）
     assert any(ch.isdigit() for ch in os.path.basename(paths[0]))
+
+
+def test_default_save_path_ts(env, monkeypatch):
+    from multicrawl import default_save_path
+    import multicrawl
+    monkeypatch.setattr(multicrawl.os.path, "expanduser",
+                        lambda p: env["tmp"] if p == "~" else os.path.join(env["tmp"], p[2:]))
+    p = default_save_path("AI 关键词", "csv", ts="20261202_130000")
+    assert p.endswith("AI_关键词_20261202_130000.csv")
+    recs = [_sample_record()]
+    saved = save_records(recs, p)
+    assert saved == p and os.path.exists(saved)
 
 
 def test_export_unknown_batch_raises(env):
     import pytest
     with pytest.raises(ValueError):
         history.export_batch("no_such_batch", ["csv"])
-
-
-def test_default_save_path_ts():
-    from multicrawl import default_save_path
-    p = default_save_path("AI 关键词", "csv", ts="20261202_130000")
-    assert p.endswith("AI_关键词_20261202_130000.csv")
-    # save_records 与路径往返
-    recs = [_sample_record()]
-    saved = save_records(recs, p)
-    assert saved == p and os.path.exists(saved)
 
 
 def test_index_survives_bad_lines(env):
