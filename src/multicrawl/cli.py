@@ -11,6 +11,8 @@ login 命令会先输出一行 ``{"phase":"waiting_scan",...}``，完成后输�
   {"command":"search", "platform":"bilibili", "keyword":"你的关键词", "count":20}
   {"command":"history", "limit":50}
   {"command":"history-detail", "batch_id":"20261202_133000_ab12"}
+  {"command":"delete-history", "batch_id":"20261202_133000_ab12"}
+  {"command":"delete-all-history"}
   {"command":"save", "batch_id":"20261202_133000_ab12", "formats":["csv","xlsx"]}
 """
 import json
@@ -19,7 +21,7 @@ import sys
 from . import (config, search, search_report, list_platforms, list_methods,
                save_records, default_save_path)
 from .auth import login, status, logout
-from .history import list_history, load_batch, export_batch
+from .history import list_history, load_batch, export_batch, delete_batch, delete_all_history
 
 
 def _force_utf8_stdio():
@@ -136,6 +138,21 @@ def handle(req):
         if batch is None:
             return {"ok": False, "error": "找不到该批次（或批次文件已损坏）"}
         return {"ok": True, "batch": batch}
+    if cmd == "delete-history":
+        bid = req.get("batch_id") or ""
+        if not bid:
+            return {"ok": False, "error": "缺少 batch_id"}
+        removed = delete_batch(bid)
+        if not removed:
+            return {"ok": False, "error": "找不到该批次（或批次 id 非法）"}
+        return {"ok": True, "deleted": bid,
+                "note": "仅删除历史记录与批次缓存；已导出的 csv/xlsx 文件保留"}
+    if cmd == "delete-all-history":
+        removed = delete_all_history()
+        if not removed:
+            return {"ok": True, "deleted": 0, "note": "本来就没有历史记录"}
+        return {"ok": True, "deleted": removed,
+                "note": f"已删除 {removed} 条历史记录与批次缓存；已导出的 csv/xlsx 文件保留"}
     if cmd == "save":
         formats = req.get("formats") or ["csv"]
         try:

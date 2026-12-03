@@ -45,6 +45,34 @@ def test_status_command(env):
     assert resp["status"]["zhihu"]["state"] == "ready"
 
 
+def test_delete_history_command(env):
+    from multicrawl import history
+    bid = history.record_history("kw", ["test"], 1, None,
+                                 [{"platform": "test", "title": "t", "url": "https://e.com/1"}],
+                                 {"test": {"ok": True, "count": 1, "error": ""}})
+    resp = cli.handle({"command": "delete-history", "batch_id": bid})
+    assert resp["ok"] is True and resp["deleted"] == bid
+    assert "文件保留" in resp["note"]
+    assert history.load_batch(bid) is None
+    # 缺参数 / 不存在的批次
+    assert cli.handle({"command": "delete-history"})["ok"] is False
+    assert cli.handle({"command": "delete-history", "batch_id": "no_such"})["ok"] is False
+
+
+def test_delete_all_history_command(env):
+    from multicrawl import history
+    for i in range(2):
+        history.record_history("kw", ["test"], 1, None,
+                               [{"platform": "test", "title": "t", "url": "https://e.com/" + str(i)}],
+                               {"test": {"ok": True, "count": 1, "error": ""}})
+    resp = cli.handle({"command": "delete-all-history"})
+    assert resp["ok"] is True and resp["deleted"] == 2
+    assert "导出" in resp["note"]
+    assert history.list_history(50) == []
+    # 再调一次返回 0
+    assert cli.handle({"command": "delete-all-history"})["deleted"] == 0
+
+
 def test_search_missing_platform():
     resp = cli.handle({"command": "search", "keyword": "AI"})
     assert resp["ok"] is False and "platform" in resp["error"]

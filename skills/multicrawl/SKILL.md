@@ -17,7 +17,7 @@ recs, report, batch_id = mc.search_report("关键词", 20)   # 6 平台，带逐
 mc.save_records(recs, "out.xlsx")
 ```
 
-**开始前先读** [PYTHON_API.md](../../../PYTHON_API.md) 的 §3（平台与方式表）、§4（登录态）、§5（错误语义）。本文只给决策规则，API 细节以该文档为准。
+**开始前先读** [PYTHON_API.md](https://github.com/somebody-else-again/multicrawl/blob/main/PYTHON_API.md) 的 §3（平台与方式表）、§4（登录态）、§5（错误语义）。本文只给决策规则，API 细节以该文档为准。
 
 ## 决策流程
 

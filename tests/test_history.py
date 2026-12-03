@@ -151,3 +151,61 @@ def test_export_batch_bad_format_raises(env):
 def test_list_history_empty_dir(env):
     # 从未写过历史 → 空列表（不抛异常）
     assert history.list_history(50) == []
+
+
+def test_delete_batch_removes_history_keeps_exported_files(env, monkeypatch):
+    """delete_batch 只删批次文件+索引行，不碰已导出的 csv/xlsx。"""
+    import multicrawl
+    monkeypatch.setattr(multicrawl.os.path, "expanduser",
+                        lambda p: env["tmp"] if p == "~" else os.path.join(env["tmp"], p[2:]))
+    # 准备两条历史 + 一个导出文件
+    bid1 = history.record_history("待删", ["test"], 1, None, [_sample_record()],
+                                  {"test": {"ok": True, "count": 1, "error": ""}})
+    bid2 = history.record_history("保留", ["test"], 1, None, [_sample_record("https://example.com/v/2")],
+                                  {"test": {"ok": True, "count": 1, "error": ""}})
+    saved = history.export_batch(bid1, ["csv"])
+    exported = saved[0]
+    assert os.path.exists(exported)
+    entry = next(e for e in history.list_history(20) if e["batch_id"] == bid1)
+    assert os.path.exists(entry["batch_file"])
+
+    # 删除 bid1
+    assert history.delete_batch(bid1) is True
+    remaining = history.list_history(20)
+    assert [e["batch_id"] for e in remaining] == [bid2]  # bid1 从索引消失，bid2 保留
+    assert history.load_batch(bid1) is None
+    assert os.path.exists(exported)  # 导出文件仍在
+    assert history.delete_batch(bid1) is False  # 再删返回 False
+
+    # bid2 不受影响
+    assert history.load_batch(bid2) is not None
+
+
+def test_delete_batch_rejects_traversal(env):
+    # 非法 id 不能删任何东西
+    assert history.delete_batch("../evil") is False
+    assert history.delete_batch("..") is False
+    assert history.delete_batch("C:evil") is False
+    assert history.delete_batch("") is False
+    assert history.delete_batch("no_such_batch") is False
+
+
+def test_delete_all_history(env, monkeypatch):
+    import multicrawl
+    monkeypatch.setattr(multicrawl.os.path, "expanduser",
+                        lambda p: env["tmp"] if p == "~" else os.path.join(env["tmp"], p[2:]))
+    # 空历史
+    assert history.delete_all_history() == 0
+    # 造 3 条 + 导出文件
+    bids = []
+    for i in range(3):
+        bids.append(history.record_history("kw" + str(i), ["test"], 1, None,
+                                          [_sample_record("https://example.com/v/" + str(i))],
+                                          {"test": {"ok": True, "count": 1, "error": ""}}))
+    saved = history.export_batch(bids[0], ["csv"])
+    exported = saved[0]
+    assert history.delete_all_history() == 3
+    assert history.list_history(50) == []
+    assert all(history.load_batch(b) is None for b in bids)
+    assert os.path.exists(exported)  # 导出文件仍保留
+    assert history.delete_all_history() == 0

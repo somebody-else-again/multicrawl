@@ -221,8 +221,10 @@ from multicrawl import history
 history.list_history(limit=50)             # [{'batch_id','keyword','time','platforms',...}] 新→旧
 history.load_batch(batch_id)               # 整个批次 dict（含 records）
 history.export_batch(batch_id, ["csv","xlsx"])  # 事后导出，返回路径列表；坏格式 ValueError
+history.delete_batch(batch_id)                 # 删除历史记录+批次缓存；已导出的 csv/xlsx 文件保留
+history.delete_all_history()                   # 清空全部历史，返回删除条数；导出文件保留
 ```
-`search_report(record=True)` 会自动写入；文件在 `~/.multicrawl/history/`（`history.jsonl` 索引 + `batches/<batch_id>.json`）。
+`search_report(record=True)` 会自动写入；文件在 `~/.multicrawl/history/`（`history.jsonl` 索引 + `batches/<batch_id>.json`）。`delete_batch` 只移索引行和批次文件，**不会删除 `saved` 里记录的导出文件**（可能在用户任意目录）。
 
 ---
 
@@ -237,6 +239,8 @@ history.export_batch(batch_id, ["csv","xlsx"])  # 事后导出，返回路径列
 {"command":"search","keyword":"AI","platform":"all","count":20,"save_formats":["csv","xlsx"]}
 {"command":"history","limit":20}
 {"command":"history-detail","batch_id":"..."}
+{"command":"delete-history","batch_id":"..."}    → 删历史记录+批次缓存，导出文件保留
+{"command":"delete-all-history"}                 → 清空全部历史，导出文件保留
 {"command":"save","batch_id":"...","formats":["xlsx"]}
 {"command":"logout","platform":"zhihu"}  或  {"command":"logout"}
 {"command":"health"}

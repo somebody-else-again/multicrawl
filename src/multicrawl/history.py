@@ -131,6 +131,74 @@ def load_batch(batch_id):
         return None
 
 
+def delete_batch(batch_id):
+    """删除一个历史批次：批次文件 + 索引行；**不触碰已导出的 CSV/XLSX 文件**。
+
+    导出的文件由 ``saved`` 字段记录，可能位于用户任意目录，删除历史只应
+    移除 UI 上的记录与本地批次缓存，不应连带删掉用户的成果文件。
+
+    :return: True 表示至少删到了批次文件或索引行；False 表示 id 非法或不存在。
+    """
+    if not batch_id or any(c in batch_id for c in "/\\:.") or ".." in batch_id:
+        return False  # 防路径穿越（与 load_batch 同一校验）
+    removed = False
+
+    # 1. 批次文件
+    batch_file = os.path.join(_batches_dir(), batch_id + ".json")
+    try:
+        if os.path.exists(batch_file):
+            os.remove(batch_file)
+            removed = True
+    except OSError as e:
+        config.log(f"[history] 批次文件删除失败 {batch_id}: {e}")
+
+    # 2. 索引行（逐行过滤，损坏行原样保留，避免误伤其它记录）
+    idx = _index_file()
+    if os.path.exists(idx):
+        try:
+            with open(idx, encoding="utf-8") as f:
+                raw_lines = f.readlines()
+            kept = []
+            for line in raw_lines:
+                stripped = line.strip()
+                if stripped:
+                    try:
+                        obj = json.loads(stripped)
+                        if isinstance(obj, dict) and obj.get("batch_id") == batch_id:
+                            removed = True
+                            continue
+                    except ValueError:
+                        pass
+                kept.append(line)
+            if removed:
+                # 先写临时文件再原子替换，避免中途失败破坏整个索引
+                tmp = idx + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.writelines(kept)
+                os.replace(tmp, idx)
+        except OSError as e:
+            config.log(f"[history] 历史索引删除失败 {batch_id}: {e}")
+
+    return removed
+
+
+def delete_all_history():
+    """删除全部历史记录：所有批次文件 + 索引行。
+
+    与 ``delete_batch`` 同样**不触碰已导出的 CSV/XLSX 文件**（它们可能位于
+    用户任意目录，不在历史数据范围内）。
+
+    :return: 删除的批次数（0 表示本来就没有历史）。
+    """
+    entries = list_history(limit=10 ** 9)  # 取全部（list_history 内部倒序取末 limit）
+    deleted = 0
+    for e in entries:
+        bid = e.get("batch_id") if isinstance(e, dict) else None
+        if bid and delete_batch(bid):
+            deleted += 1
+    return deleted
+
+
 def export_batch(batch_id, formats):
     """事后导出某批结果；formats 为 'csv'/'xlsx' 列表。
 
