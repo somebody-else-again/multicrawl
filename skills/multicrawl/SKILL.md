@@ -102,15 +102,15 @@ history.export_batch(batch_id, ["xlsx"])         # 返回文件路径
 
 ## 环境与运行
 
-- **Python**：优先用 DSH 自带 `~/.dsh/dsh-runtimes/*/dependencies/python/python.exe`；库目录 `C:\code\multicrawl\src`，依赖目录 `C:\code\multicrawl-deps`（本机约定，通过 `PYTHONPATH` 注入）。用 `run_code` 执行 Python 时设置：
+- **Python**：优先用 DSH 自带 `~/.dsh/dsh-runtimes/*/dependencies/python/python.exe`；库目录即本仓库 `src/`，依赖目录用 `pip install --target <dir>` 生成（本机约定，通过 `PYTHONPATH` 注入）。用 `run_code` 执行 Python 时设置：
   ```
-  PYTHONPATH=C:\code\multicrawl\src;C:\code\multicrawl-deps
+  PYTHONPATH=<repo>/src;<deps-dir>
   PYTHONIOENCODING=utf-8
   ```
 - **自检**：`from multicrawl.cli import check_health; check_health()` → 看 `playwright / curl_cffi / httpx / openpyxl` 是否 `ok`。`playwright_browser` 报 WinError 5 / Lock file 是沙箱 Low IL 问题，不是库坏了——真实登录在插件 UI 里做。
 - **沙箱里 login 会失败**（playwright node 被降权）。需要登录时**让用户在 DH 插件面板点「扫码登录」**，或告知用户在自己终端运行 `python -m multicrawl.cli` 输入 `{"command":"login","platform":"zhihu"}`。
 - **每个 DSH 请求新起 Python 进程**（CLI 行协议每次一条）；写脚本时一次进程内完成多个步骤，不要一条命令起一次。
-- 文档：完整 API 在 `C:\code\multicrawl\PYTHON_API.md`；库/安装说明 `C:\code\multicrawl\README.md`；测试报告 `C:\code\multicrawl\TEST_REPORT.md`。
+- 文档：完整 API 在 `PYTHON_API.md`；库/安装说明 `README.md`；测试报告 `TEST_REPORT.md`（均在本仓库根目录）。
 
 ## 常见错误速查
 

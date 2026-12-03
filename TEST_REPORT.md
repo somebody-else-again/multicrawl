@@ -1,7 +1,7 @@
 # multicrawl 全方位测试报告
 
 生成时间：2026-12-02
-范围：Python 库（`C:\code\multicrawl`）+ 插件（`C:\code\multicrawl-plugin`）
+范围：Python 库（本仓库 `multicrawl`）+ 插件（`multicrawl-plugin`）
 
 ## 1. pytest 单元/集成测试（离线）
 
@@ -15,7 +15,7 @@
 
 ## 2. CLI 黑盒测试（行协议）
 
-脚本：`C:\code\_cli_test_wrapper.py` + `C:\code\_cli_test.ps1`
+脚本：`_cli_test_wrapper.py` + `_cli_test.ps1`（工作区临时脚本）
 隔离：`TEST_USER_DATA` 重定向用户数据目录，不污染真实 `~/.multicrawl` 凭证。
 
 结果：**PASS 54 / FAIL 0**（pwsh 7）
@@ -39,7 +39,7 @@
 
 ## 3. 插件 HTTP 路由端到端测试（真实凭证）
 
-脚本：`C:\code\_plugin_http_test.ps1`，对 `http://127.0.0.1:49790/multicrawl-api` 发真实请求。
+脚本：`_plugin_http_test.ps1`，对 `http://127.0.0.1:49790/multicrawl-api` 发真实请求。
 
 结果：**PASS 34 / FAIL 0**
 
@@ -57,7 +57,7 @@
 
 ## 4. Python API 冒烟测试
 
-脚本：`C:\code\_api_smoke.py`，直接 import `multicrawl` 逐项断言公开 API 行为。
+脚本：`_api_smoke.py`，直接 import `multicrawl` 逐项断言公开 API 行为。
 
 结果：**27 项 ALL PASS**
 
@@ -83,7 +83,7 @@
 
 ## 6. 本次测试修复的问题
 
-1. `config.ensure_playwright_node()`：沙箱把 `C:\code\multicrawl-deps\playwright\driver\node.exe`
+1. `config.ensure_playwright_node()`：沙箱把依赖目录里的 `playwright\driver\node.exe`
    降级为 Low IL，导致 Edge 在用户目录（`~/.multicrawl/browser_profile`）启动时报
    `Failed to create a ProcessSingleton ... Lock file can not be created! Error code: 5`。
    修复：由 playwright 包位置自动推断 deps 根目录并加入 blocked 列表，自动切换到
@@ -114,5 +114,5 @@
   登录态已保留——两者都需重新扫码登录（douyin）或在网页端完成人机验证（xhs）后恢复采集。
 - kuaishou 主方式（direct）依赖 Playwright profile（登录后自动保存）；
   走 MediaCrawler 候选项需要 `kuaishou_cookie` 串（登录修复后已自动保存）。
-- 依赖目录 `C:\code\multicrawl-deps`（106 包）由自研安装器 `_rebuild_deps.py` 构建，
+- 依赖目录（106 包，`pip install --target` 生成）由自研安装器 `_rebuild_deps.py` 构建，
   无 wheel 改动、无 extras 全家桶、无 sdist 根文件污染。
