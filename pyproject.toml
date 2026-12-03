@@ -18,7 +18,7 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Repository = "https://github.com/<你的用户名>/multicrawl"
+Repository = "https://github.com/somebody-else-again/multicrawl"
 
 [project.optional-dependencies]
 # 测试运行依赖（pytest 不在运行依赖里；pip install -e ".[test]"）
