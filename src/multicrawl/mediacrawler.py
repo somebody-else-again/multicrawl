@@ -257,10 +257,21 @@ def search(platform, keyword, count=20, timeout=600, credentials=None):
         _stop_edge(edge_proc)
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "")[-4000:]
-        # MC 非零退出多为登录失败/失效（sys.exit 来自各平台 login 流程），
-        # 按平台标记失效，与主方式采集器行为一致。
-        from .auth import mark_expired
-        mark_expired(platform, f"MediaCrawler 运行失败（exit {proc.returncode}）")
+        # 依赖缺失（如 xhshow 未装）与登录态无关，不能清凭证——
+        # 曾因 ModuleNotFoundError 把刚扫码成功的 xhs cookie 误清。
+        if "ModuleNotFoundError" in tail or "ImportError" in tail:
+            raise RuntimeError(f"MediaCrawler 依赖缺失（exit {proc.returncode}）：{tail}")
+        # 账号风控（无搜索权限）≠ 登录态失效：保留凭证，给出可操作提示
+        if platform == "xiaohongshu" and "没有权限访问" in tail:
+            raise RuntimeError(
+                "小红书账号触发风控（无搜索权限），登录态已保留。"
+                "该账号在网页端与接口搜索均被平台限制，建议更换账号或"
+                "在 xiaohongshu.com 正常浏览一段时间后再试")
+        # 仅当退出信息含明确登录失败信号（pong 未登录→进扫码分支超时/退出）才标记失效
+        if any(sig in tail for sig in ("Check login state failed", "login_by_qrcode",
+                                       "qrcode", "QRCode", "扫码", "login timeout")):
+            from .auth import mark_expired
+            mark_expired(platform, f"MediaCrawler 登录失败（exit {proc.returncode}）")
         raise RuntimeError(f"MediaCrawler exited {proc.returncode}: {tail}")
 
     return _read_output(platform, mc, count, out_dir, out_platform)
